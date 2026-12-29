@@ -1,4 +1,4 @@
-const CACHE = "dutodesk-shell-v20";
+const CACHE = "dutodesk-shell-v21";
 const SHELL = [
   "/",
   "/index.html",
@@ -23,6 +23,7 @@ self.addEventListener("activate", (event) => {
 });
 
 self.addEventListener("fetch", (event) => {
+  if (event.request.method !== "GET") return;
   const url = new URL(event.request.url);
   if (url.origin !== location.origin) return;
   event.respondWith(
@@ -34,37 +35,49 @@ self.addEventListener("fetch", (event) => {
   );
 });
 
+function noticeUrl(data) {
+  const raw = (data && data.url) || "/#/log";
+  try { return new URL(raw, self.location.origin).href; } catch (e) { return self.location.origin + "/#/log"; }
+}
+
 // ---- message alerts ----
 self.addEventListener("push", (event) => {
   let data = {};
-  try { data = event.data ? event.data.json() : {}; } catch (e) { data = {}; }
+  try { data = event.data ? event.data.json() : {}; } catch (e) {
+    try { data = { body: event.data ? event.data.text() : "" }; } catch (e2) { data = {}; }
+  }
+  const title = data.title || "Duty Desk";
+  const body = data.body || "New message";
   event.waitUntil(
-    self.clients.matchAll({ type: "window", includeUncontrolled: true }).then((list) => {
-      // the app is open in front: the chat already shows the message
-      if (list.some((c) => c.visibilityState === "visible" && c.focused)) return;
-      return self.registration.showNotification(data.title || "Duty Desk", {
-        body: data.body || "New message",
-        icon: "/badge.jpg",
-        badge: "/badge.jpg",
-        tag: data.tag || "duty-desk",
-        renotify: true,
-        data: { url: data.url || "/#/log" }
-      });
+    self.registration.showNotification(title, {
+      body: body,
+      icon: "/badge.jpg",
+      badge: "/badge.jpg",
+      tag: data.tag || "duty-desk",
+      renotify: true,
+      data: { url: data.url || "/#/log", kind: data.kind || "chat" }
     })
   );
 });
 
 self.addEventListener("notificationclick", (event) => {
   event.notification.close();
-  const url = new URL((event.notification.data && event.notification.data.url) || "/#/log", self.location.origin).href;
+  const target = noticeUrl(event.notification.data || {});
   event.waitUntil(
     self.clients.matchAll({ type: "window", includeUncontrolled: true }).then((list) => {
       for (const c of list) {
         if ("focus" in c) {
-          return c.focus().then((w) => (w && "navigate" in w ? w.navigate(url) : undefined));
+          return Promise.resolve(c.focus()).then((focused) => {
+            const win = focused || c;
+            try { win.postMessage({ type: "p2-open", url: target }); } catch (e) {}
+            if (win && "navigate" in win) {
+              return win.navigate(target).catch(function () { return win; });
+            }
+            return win;
+          });
         }
       }
-      return self.clients.openWindow(url);
+      return self.clients.openWindow(target);
     })
   );
 });

@@ -8,6 +8,7 @@
   const FP_ID_KEY = "p2-dutodesk-fp-id"; // the passkey saved for this phone, so it can be removed
   const FP_HIDE_KEY = "p2-dutodesk-fp-hide"; // the home-screen suggestion was dismissed
   const SERVER_FUNCTION = "super-action"; // the Supabase Edge Function: sends message alerts and lets admins reset passwords
+  const BROADCAST_FUNCTION = "broadcast"; // staff broadcasts + personal test push (deploy separately)
   const VAPID_PUBLIC_KEY = "BOaMBSrLUeSi3WvwUZXn3rEPEQWnyB2Xo6ADYMtqbGXmtGHgbauv7TB8bsu81Zqx_j8rMPTAD3UDpS9Hp57_FQI";
   const SESSION = "p2-dutodesk-session";
   const THEME = "p2-dutodesk-theme";
@@ -103,11 +104,17 @@
   }
   // ---------- message alerts (web push) ----------
   const PUSH_TEXT = { on: "Message alerts on", off: "Message alerts", denied: "Alerts blocked in phone settings", install: "Add to Home Screen for alerts" };
+  function isIos() {
+    return /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+  }
+  function isStandalone() {
+    return window.matchMedia("(display-mode: standalone)").matches || window.navigator.standalone === true;
+  }
   function pushSupported() {
     return "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
   }
   function pushNeedsInstall() {
-    return /iphone|ipad|ipod/i.test(navigator.userAgent) && !pushSupported();
+    return isIos() && !isStandalone();
   }
   function b64ToBytes(s) {
     const pad = "=".repeat((4 - (s.length % 4)) % 4);
@@ -129,14 +136,22 @@
     return !res.error;
   }
   async function pushEnable() {
+    if (pushNeedsInstall()) return "install";
     if (!pushSupported()) return "unsupported";
     const perm = await Notification.requestPermission(); // must run straight from the tap
     if (perm !== "granted") return "denied";
     const reg = await navigator.serviceWorker.ready;
     let sub = await reg.pushManager.getSubscription();
-    if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64ToBytes(VAPID_PUBLIC_KEY) });
+    try {
+      if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64ToBytes(VAPID_PUBLIC_KEY) });
+    } catch (e) {
+      return "unsupported";
+    }
     const ok = await pushSave(sub);
-    if (!ok) return "error";
+    if (!ok) {
+      try { await sub.unsubscribe(); } catch (e) {}
+      return "error";
+    }
     localStorage.setItem(PUSH_KEY, "on");
     return "on";
   }
@@ -164,10 +179,36 @@
     await pushSave(sub);
   }
   async function pushState() {
-    if (!pushSupported()) return pushNeedsInstall() ? "install" : "unsupported";
+    if (pushNeedsInstall()) return "install";
+    if (!pushSupported()) return "unsupported";
     if (Notification.permission === "denied") return "denied";
     const sub = await pushSub();
     return sub && localStorage.getItem(PUSH_KEY) === "on" ? "on" : "off";
+  }
+  const ALERT_STATUS = {
+    on: "Phone alerts are on for this device.",
+    off: "Phone alerts are off. Tap Enable alerts so this phone can ring for duty chat and staff broadcasts.",
+    denied: "Alerts are blocked in this phone’s settings. Allow notifications for Duty Desk, then come back.",
+    install: "On iPhone, add Duty Desk to the Home Screen first. Phone alerts need iOS 16.4 or later, and the installed app.",
+    unsupported: "This browser cannot receive phone alerts. Try Chrome on Android, or the installed iPhone app.",
+    error: "Could not turn alerts on. Check the data connection and try again."
+  };
+  function paintAlertsCard(st) {
+    const status = document.getElementById("alert-status");
+    const help = document.getElementById("alert-help");
+    const enable = document.getElementById("alert-enable");
+    const test = document.getElementById("alert-test");
+    if (status) status.textContent = ALERT_STATUS[st] || ALERT_STATUS.off;
+    if (help) {
+      help.textContent = st === "install"
+        ? "Safari → Share → Add to Home Screen, then open Duty Desk from that icon."
+        : "A test uses the school server after it is deployed. If the server is not ready yet, this phone still shows a local check notification.";
+    }
+    if (enable) {
+      enable.disabled = st === "denied" || st === "unsupported";
+      enable.textContent = st === "on" ? "Alerts enabled" : "Enable alerts";
+    }
+    if (test) test.disabled = st === "denied" || st === "unsupported" || st === "install";
   }
   function paintPushNow(st) {
     const r = document.getElementById("push-btn");
@@ -183,11 +224,15 @@
       if (sw) sw.className = "switch " + (st === "on" ? "on" : "off");
     }
     if (c) c.hidden = st !== "off";
+    paintAlertsCard(st);
   }
   async function paintPush() {
-    if (!document.getElementById("push-btn") && !document.getElementById("push-card")) return;
+    if (!document.getElementById("push-btn") && !document.getElementById("push-card") && !document.getElementById("sec-alerts")) return;
     if (window._pushState) paintPushNow(window._pushState);
-    try { window._pushState = await pushState(); } catch (e) { window._pushState = "unsupported"; }
+    try {
+      const live = await pushState();
+      window._pushState = (window._pushState === "unsupported" && live === "off") ? "unsupported" : live;
+    } catch (e) { window._pushState = "unsupported"; }
     paintPushNow(window._pushState);
   }
   async function togglePush(turnOn) {
@@ -197,8 +242,48 @@
       else { await pushDisable(); st = "off"; }
     } catch (e) { st = "error"; }
     if (st === "error") alert("Could not change message alerts. Check your data connection and try again.");
-    window._pushState = st === "on" ? "on" : st === "denied" ? "denied" : "off";
+    window._pushState = st === "on" ? "on" : st === "denied" ? "denied" : st === "install" ? "install" : st === "unsupported" ? "unsupported" : "off";
     paintPush();
+  }
+  async function showLocalNotice(title, body) {
+    if (!("serviceWorker" in navigator) || Notification.permission !== "granted") return false;
+    const reg = await navigator.serviceWorker.ready;
+    await reg.showNotification(title, {
+      body: body,
+      icon: "/badge.jpg",
+      badge: "/badge.jpg",
+      tag: "duty-desk-local-test",
+      data: { url: "/#/news" }
+    });
+    return true;
+  }
+  async function sendTestAlert() {
+    const note = document.getElementById("alert-note");
+    if (note) note.textContent = "";
+    let st = window._pushState;
+    try { st = await pushState(); } catch (e) {}
+    if (st !== "on") {
+      if (note) note.textContent = "Turn alerts on first, then send a test.";
+      return;
+    }
+    const sb = sbClient();
+    if (sb) {
+      try {
+        const res = await sb.functions.invoke(BROADCAST_FUNCTION, { body: { action: "test" } });
+        if (!res.error && res.data && res.data.ok) {
+          if (note) note.textContent = "Test sent to this account’s phones (" + (res.data.sent || 0) + "). Check the notification shade.";
+          return;
+        }
+      } catch (e) {}
+    }
+    try {
+      const shown = await showLocalNotice("Duty Desk · Test alert", "This phone can show Duty Desk notifications. The school test server is not deployed yet.");
+      if (note) note.textContent = shown
+        ? "The school test server is not deployed yet. A local check notification was shown on this phone instead."
+        : "Could not show a test notification on this phone.";
+    } catch (e) {
+      if (note) note.textContent = "Could not send a test. Check the data connection and try again.";
+    }
   }
 
   // ---------- finish a sign-in (password or fingerprint) ----------
@@ -659,6 +744,13 @@
     exit: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h4"/><path d="M16 17l5-5-5-5M21 12H9"/></svg>',
     chev: '<svg class="chev" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"/></svg>'
   };
+  const ICON_FILL = {
+    home: '<svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor"><path d="M12 3.2 3.5 11H6v9h5v-6h2v6h5v-9h2.5z"/></svg>',
+    table: '<svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor"><path d="M4 5.5A1.5 1.5 0 0 1 5.5 4h13A1.5 1.5 0 0 1 20 5.5v13a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 18.5zm1.5.5v3.2h13V6zm0 4.7V18h5.2v-7.3zm6.7 0V18H18.5v-7.3z"/></svg>',
+    list: '<svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor"><circle cx="5" cy="6" r="1.6"/><circle cx="5" cy="12" r="1.6"/><circle cx="5" cy="18" r="1.6"/><rect x="9" y="5" width="11" height="2.2" rx="1"/><rect x="9" y="11" width="11" height="2.2" rx="1"/><rect x="9" y="17" width="11" height="2.2" rx="1"/></svg>',
+    calendar: '<svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor"><path d="M8 3.2h1.8V5h4.4V3.2H16V5h2.2A1.8 1.8 0 0 1 20 6.8v12.4A1.8 1.8 0 0 1 18.2 21H5.8A1.8 1.8 0 0 1 4 19.2V6.8A1.8 1.8 0 0 1 5.8 5H8zm-2.2 7.3v8.7h12.4v-8.7z"/></svg>',
+    message: '<svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor"><path d="M4 4.5h16A1.5 1.5 0 0 1 21.5 6v10A1.5 1.5 0 0 1 20 17.5H9.2L4 21v-3.5A1.5 1.5 0 0 1 2.5 16V6A1.5 1.5 0 0 1 4 4.5z"/></svg>'
+  };
   function activeTerm() {
     const list = state.terms || [];
     return list.find((t) => t.id === state.activeTermId) || list[0] || seedTerm();
@@ -1097,7 +1189,7 @@
     const noteBox = !canNotes ? "" :
       '<form class="card log-card" id="note-form"><h3>Daily record</h3><p class="hint">Write what happened today while it is still clear. Sunday compile uses these lines.</p><label class="field"><span>Date</span><input type="date" name="date" value="' + todayISO() + '" min="' + escapeHtml(w.start) + '" max="' + escapeHtml(w.end) + '"></label><label class="field"><span>What happened</span><textarea name="body" class="scan-box" required maxlength="4000" placeholder="Visitors, incidents, sick students, lights, gates…"></textarea></label><button class="btn" type="submit">Save today’s record</button><p class="ok" id="note-ok"></p></form>' +
       '<div class="card log-card"><h3>This week’s notes</h3><div id="notes-log"></div><div class="btn-row" style="margin-top:10px"><button class="btn gold" id="compile-report" type="button">Compile Sunday report</button><button class="btn" id="share-report" type="button">Share</button><button class="btn ghost" id="pdf-report" type="button">Save PDF</button></div></div>';
-    return '<div class="log-page"><header class="log-head"><h2 class="serif log-title">Duty log</h2><p class="log-week">' + escapeHtml(longWeekLabel(w)) + '</p></header>' +
+    return '<div class="log-page" id="sec-chat"><header class="log-head"><h2 class="serif log-title">Duty log</h2><p class="log-week">' + escapeHtml(longWeekLabel(w)) + '</p></header>' +
       (canChat ? '<div class="push-card" id="push-card" hidden><div><strong>Get alerts for new messages</strong><span>Your phone tells you when your team chat has a new message, even when Duty Desk is closed.</span></div><button class="btn small" id="push-on" type="button">Turn on</button></div>' : "") +
       '<div class="rules-box"><div>Day chat stays with day</div><div>Night chat stays with night</div><div>Notes: this team + Headteacher</div></div>' +
       '<label class="field week-field"><span class="sr-only">Week</span><select id="desk-week">' + weekOpts + "</select></label>" +
@@ -1106,7 +1198,7 @@
       (showNight ? '<button type="button" class="btn shift-btn' + (shift === "night" ? "" : " ghost") + '" id="shift-night">Night</button>' : "") +
       "</div>" +
       (locked || (
-        '<div class="log-stack"><div class="card log-card"><h3>' + (shift === "night" ? "Night" : "Day") + " team chat</h3>" + teamChips + chatBox + "</div>" + noteBox + "</div>"
+        '<div class="log-stack"><div class="card log-card"><h3>' + (shift === "night" ? "Night" : "Day") + " team chat</h3>" + teamChips + chatBox + "</div><div id=\"sec-notes\">" + noteBox + "</div></div>"
       )) + "</div>";
   }
   function datesInWeek(w) {
@@ -1208,23 +1300,140 @@
       '<label><span>Term</span><select id="term-sel">' + [1, 2, 3].map((n) => '<option value="' + n + '"' + (n === t.term ? " selected" : "") + ">" + TERM_NAMES[n] + "</option>").join("") + "</select></label>" +
       "</div>";
   }
-  function tabLink(path, label, icon) {
-    return '<a href="#' + path + '" class="tab' + (route() === path ? " active" : "") + '">' + (icon || "") + '<span>' + label + "</span></a>";
+  function tabLink(path, label, icon, fill) {
+    const on = route() === path;
+    return '<a href="#' + path + '" class="tab' + (on ? " active" : "") + '">' + (on && fill ? fill : icon || "") + '<span>' + label + "</span></a>";
+  }
+  function pagePills() {
+    const path = route();
+    if (path === "/rota") return [{ id: "sec-rota", label: "Full rota" }, { id: "sec-live", label: "This week" }];
+    if (path === "/planner") return isEditor(user) ? [{ id: "sec-programme", label: "Programme" }, { id: "sec-add", label: "Add" }] : [{ id: "sec-programme", label: "Programme" }];
+    if (path === "/calendar") return [{ id: "sec-month", label: "Month" }, { id: "sec-agenda", label: "Agenda" }];
+    if (path === "/log") return [{ id: "sec-chat", label: "Chat" }, { id: "sec-notes", label: "Notes" }];
+    if (path === "/news") return isEditor(user)
+      ? [{ id: "sec-inbox", label: "Announcements" }, { id: "sec-compose", label: "Broadcast" }, { id: "sec-alerts", label: "Phone alerts" }]
+      : [{ id: "sec-inbox", label: "Announcements" }, { id: "sec-alerts", label: "Phone alerts" }];
+    if (path === "/admin") return [{ id: "sec-enter", label: "Enter duty" }, { id: "sec-scan", label: "Scan" }];
+    if (path === "/control") return [{ id: "sec-staff", label: "Staff" }, { id: "sec-data", label: "Data" }];
+    return [{ id: "sec-overview", label: "My duty" }, { id: "sec-weeks", label: "My weeks" }, { id: "sec-cal", label: "Calendar" }];
+  }
+  function heroSlides() {
+    const now = currentWeek();
+    const upcoming = nextDuty(dutiesFor(user));
+    const first = user && user.name ? user.name.split(" ")[0] : "Staff";
+    const slides = [];
+    slides.push({
+      kicker: "Today",
+      title: fmtLong(todayISO()),
+      text: now ? ("On campus week " + now.week + " · " + now.label) : (activeTerm().label + " · no live duty week today")
+    });
+    if (upcoming) {
+      slides.push({
+        kicker: "Next duty",
+        title: "Week " + upcoming.week + " · " + upcoming.shift,
+        text: upcoming.label
+      });
+    } else {
+      slides.push({
+        kicker: "Next duty",
+        title: "No remaining week",
+        text: "You are not on a remaining published week this term."
+      });
+    }
+    slides.push({
+      kicker: first,
+      title: SCHOOL.name,
+      text: SCHOOL.campus + " · " + activeTerm().label
+    });
+    return slides;
+  }
+  function missingTable(error) {
+    const msg = String((error && (error.message || error.code)) || "").toLowerCase();
+    return msg.indexOf("broadcast") !== -1 || msg.indexOf("schema cache") !== -1 || msg.indexOf("42p01") !== -1 || msg.indexOf("does not exist") !== -1;
+  }
+  async function loadBroadcasts() {
+    const sb = sbClient();
+    window._broadcasts = window._broadcasts || [];
+    window._broadcastReads = window._broadcastReads || {};
+    window._broadcastReady = false;
+    window._broadcastMissing = false;
+    if (!sb || !user) return;
+    const list = await sb.from("broadcasts").select("id, title, body, category, sender_name, created_at").order("created_at", { ascending: false }).limit(50);
+    if (list.error) {
+      window._broadcastMissing = missingTable(list.error);
+      window._broadcasts = [];
+      return;
+    }
+    window._broadcasts = list.data || [];
+    window._broadcastReady = true;
+    const reads = await sb.from("broadcast_reads").select("broadcast_id");
+    const map = {};
+    (reads.data || []).forEach((r) => { map[r.broadcast_id] = true; });
+    window._broadcastReads = map;
+    window._unreadBroadcasts = window._broadcasts.filter((b) => !map[b.id]).length;
+  }
+  async function markBroadcastsRead() {
+    const sb = sbClient();
+    if (!sb || !user || !window._broadcasts || !window._broadcasts.length) return;
+    const unread = window._broadcasts.filter((b) => !(window._broadcastReads || {})[b.id]);
+    if (!unread.length) return;
+    const rows = unread.map((b) => ({ broadcast_id: b.id, user_id: user.authId }));
+    if (!user.authId) return;
+    await sb.from("broadcast_reads").insert(rows);
+    unread.forEach((b) => { window._broadcastReads[b.id] = true; });
+    window._unreadBroadcasts = 0;
+  }
+  function newsView() {
+    const items = window._broadcasts || [];
+    const missing = window._broadcastMissing;
+    const list = missing
+      ? '<p class="muted">Staff announcements will appear here after the school server is updated.</p>'
+      : (!items.length ? '<p class="muted">No staff broadcasts yet.</p>' : items.map((b) => {
+        const unread = !(window._broadcastReads || {})[b.id];
+        return '<article class="announce-item' + (unread ? " unread" : "") + '"><div class="announce-meta">' + escapeHtml(b.category || "General") + " · " + escapeHtml(b.sender_name || "Duty office") + " · " + escapeHtml(fmtClock(b.created_at)) + "</div><h3>" + escapeHtml(b.title) + "</h3><p>" + escapeHtml(b.body) + "</p></article>";
+      }).join(""));
+    const composer = isEditor(user)
+      ? '<form class="card" id="broadcast-form"><h3>Broadcast to all staff</h3><p class="hint">Every staff member sees this in Announcements. Phones with alerts on also get a notification.</p>' +
+        '<label class="field"><span>Title</span><input name="title" maxlength="80" required placeholder="Staff meeting on Friday"></label>' +
+        '<label class="field"><span>Category</span><select name="category"><option>General</option><option>Staff meeting</option><option>Allowance</option></select></label>' +
+        '<label class="field"><span>Message</span><textarea name="body" maxlength="500" required placeholder="Write the notice for every staff member."></textarea></label>' +
+        '<button class="btn" type="submit">Send broadcast</button><p class="ok" id="broadcast-ok"></p><p class="error" id="broadcast-err" role="alert"></p></form>'
+      : "";
+    return '<div id="sec-inbox" class="card"><h3>Announcements</h3>' + list + "</div>" +
+      (composer ? '<div id="sec-compose" style="margin-top:14px">' + composer + "</div>" : "") +
+      '<div class="card phone-alerts" id="sec-alerts" style="margin-top:14px"><h3>Phone alerts</h3>' +
+      '<p class="alert-status" id="alert-status">Checking this phone…</p>' +
+      '<p class="hint" id="alert-help"></p>' +
+      '<div class="btn-row"><button class="btn" id="alert-enable" type="button">Enable alerts</button>' +
+      '<button class="btn gold" id="alert-test" type="button">Send me a test</button></div>' +
+      '<p class="hint" id="alert-note"></p></div>';
   }
   function shell(inner) {
     const t = activeTerm();
     const menuOn = !!window._menuOpen;
     const termOn = !!window._termOpen;
-    return '<div class="app-shell' + (route() === "/log" ? " app-log" : "") + '">' +
-      '<header class="topbar slim"><div class="left"><img src="badge.jpg" alt=""><strong>Duty Desk</strong></div>' +
-      '<button type="button" class="term-chip" id="term-open">' + t.year + " · " + (TERM_NAMES[t.term] || "") + "</button>" +
-      '<button type="button" class="menu-btn" id="menu-btn" aria-label="Menu">☰</button></header>' +
+    const unread = Number(window._unreadBroadcasts || 0);
+    const pills = pagePills();
+    const slides = heroSlides();
+    const first = user && user.name ? user.name.split(" ")[0] : "Staff";
+    return '<div class="app-shell desk-app' + (route() === "/log" ? " app-log" : "") + '">' +
+      '<header class="desk-top"><img class="desk-avatar" src="badge.jpg" alt="">' +
+      '<div class="desk-hello"><strong>Hello, ' + escapeHtml(first) + '</strong><span>' + escapeHtml(roleLabel(user)) + " · " + escapeHtml(TERM_NAMES[t.term] || "") + "</span></div>" +
+      '<button type="button" class="desk-icon-btn term-chip-mini" id="term-open" aria-label="Change term">' + escapeHtml(String(t.year).slice(2)) + "</button>" +
+      '<button type="button" class="desk-icon-btn" id="bell-btn" aria-label="Announcements">' + ICON.bell + (unread ? '<span class="bell-badge">' + (unread > 9 ? "9+" : unread) + "</span>" : "") + "</button>" +
+      '<button type="button" class="desk-icon-btn" id="menu-btn" aria-label="Menu">☰</button></header>' +
+      '<div class="desk-stage"><div class="desk-hero-motion" id="desk-hero"></div>' +
+      '<div class="hero-carousel" id="hero-carousel">' + slides.map((s) => '<article class="hero-slide"><span class="kicker">' + escapeHtml(s.kicker) + "</span><h2>" + escapeHtml(s.title) + "</h2><p>" + escapeHtml(s.text) + "</p></article>").join("") + "</div>" +
+      '<div class="hero-dots" id="hero-dots">' + slides.map((_, i) => "<i" + (i === 0 ? ' class="on"' : "") + "></i>").join("") + "</div>" +
+      "</div>" +
       (termOn ? '<div class="term-sheet" id="term-sheet">' + termPicker() + "</div>" : "") +
       (menuOn ? '<div class="menu-scrim" id="menu-scrim"></div><aside class="side-menu open" id="side-menu">' +
         '<button type="button" class="menu-close" id="menu-close" aria-label="Close menu">&#10005;</button>' +
         '<div class="menu-id"><img src="badge.jpg" alt="School badge" class="menu-badge"><h2>Duty Desk</h2><p>' + SCHOOL.fullName + "</p></div>" +
         '<div class="menu-who"><span class="menu-avatar">' + initials(user.name) + '</span><div><strong>' + escapeHtml(user.name) + '</strong><span class="menu-role">' + roleLabel(user) + "</span></div></div>" +
         '<nav class="menu-links">' +
+        '<a href="#/news">' + ICON.bell + '<span>Announcements</span>' + ICON.chev + "</a>" +
+        '<a href="#/calendar">' + ICON.calendar + '<span>Calendar</span>' + ICON.chev + "</a>" +
         (isEditor(user) ? '<a href="#/admin">' + ICON.person + '<span>Assign duty</span>' + ICON.chev + "</a>" : "") +
         (isSuper(user) ? '<a href="#/control">' + ICON.gear + '<span>Control</span>' + ICON.chev + "</a>" : "") +
         (isEditor(user) ? '<a href="#/admin" id="reset-link">' + ICON.key + '<span>Reset staff password</span>' + ICON.chev + "</a>" : "") +
@@ -1236,13 +1445,16 @@
         "</nav>" +
         '<p class="menu-motto">' + escapeHtml(SCHOOL.motto) + "</p>" +
         "</aside>" : "") +
+      '<div class="desk-scroll" id="desk-scroll"><div class="desk-spacer" aria-hidden="true"></div><div class="desk-sheet">' +
+      '<div class="pill-row" id="pill-row">' + pills.map((p, i) => '<button type="button" class="pill' + (i === 0 ? " active" : "") + '" data-sec="' + p.id + '">' + escapeHtml(p.label) + "</button>").join("") + "</div>" +
       '<main class="page">' + (window._cloudMsg ? '<div class="cloud-banner' + (window._cloudKind === "warn" ? " warn" : "") + '" role="status">' + escapeHtml(window._cloudMsg) + (isEditor(user) && window._cloudEmpty ? '<div class="btn-row"><button class="btn" type="button" id="publish-rota">Publish this rota</button></div>' : "") + "</div>" : "") + inner + "</main>" +
+      "</div></div>" +
       '<nav class="tabbar">' +
-      tabLink("/", "My duty", ICON.home) +
-      tabLink("/rota", "Full rota", ICON.table) +
-      tabLink("/planner", "Term planner", ICON.list) +
-      tabLink("/calendar", "Calendar", ICON.calendar) +
-      tabLink("/log", "Duty log", ICON.message) +
+      tabLink("/", "My duty", ICON.home, ICON_FILL.home) +
+      tabLink("/rota", "Full rota", ICON.table, ICON_FILL.table) +
+      '<button type="button" class="tab-fab" id="tab-fab" aria-label="' + (isEditor(user) ? "Broadcast" : "Announcements") + '">' + (isEditor(user) ? "+" : "!") + "</button>" +
+      tabLink("/planner", "Planner", ICON.list, ICON_FILL.list) +
+      tabLink("/log", "Duty log", ICON.message, ICON_FILL.message) +
       "</nav></div>";
   }
 
@@ -1266,13 +1478,12 @@
       return "<tr" + (live ? ' class="mine"' : "") + "><td class=\"col-week\"><b>W" + d.week + "</b>" + (live ? ' <span class="chip live">Live</span>' : "") + '<div class="week-dates">' + escapeHtml(d.label) + "</div></td><td class=\"col-shift\"><span class=\"chip " + d.shift.toLowerCase() + '">' + d.shift + "</span></td><td>" + escapeHtml(team[0] || "—") + "</td><td>" + chips(team, user.name) + "</td></tr>";
     }).join("") : '<tr><td colspan="4">You are not on the published rota for ' + escapeHtml(activeTerm().label) + ".</td></tr>";
 
-    return '<section class="hero"><span class="motto">' + SCHOOL.motto + "</span><h2>Welcome, " + escapeHtml(user.name.split(" ")[0]) + ".</h2>" +
-      "<p>" + SCHOOL.name + ", " + SCHOOL.campus + " · " + escapeHtml(activeTerm().label) + ". Switch year and term at the top to see other duty sheets.</p></section>" + fpCardHtml() +
+    return '<div id="sec-overview">' + fpCardHtml() +
       '<div class="grid three"><div class="card"><h3>Today</h3><div class="stat">' + fmtLong(t) + '</div><p class="muted">' + (now ? "On campus week " + now.week + " · " + now.label : "Outside a published duty week.") + "</p></div>" +
       '<div class="card"><h3>Your next duty</h3>' + nextHtml + "</div>" +
-      '<div class="card"><h3>Phone calendar</h3><p class="muted">Downloads an .ics file. Open it on your phone to add every duty week and planner date to Google Calendar. Each duty week carries three reminders the day before.</p><div class="btn-row"><button class="btn" id="sync-mine">Sync my dates</button></div></div></div>' +
-      '<div class="section-head"><h3 class="serif" style="margin:0;font-size:28px">Your weeks · ' + escapeHtml(activeTerm().label) + "</h3></div>" +
-      '<div class="table-wrap mine-table"><table><thead><tr><th>Week</th><th>Shift</th><th>Duty head</th><th>Team</th></tr></thead><tbody>' + rows + "</tbody></table></div>";
+      '<div class="card" id="sec-cal"><h3>Phone calendar</h3><p class="muted">Downloads an .ics file. Open it on your phone to add every duty week and planner date to Google Calendar. Each duty week carries three reminders the day before.</p><div class="btn-row"><button class="btn" id="sync-mine">Sync my dates</button><a class="btn ghost" href="#/calendar">Open calendar</a></div></div></div></div>' +
+      '<div id="sec-weeks"><div class="section-head"><h3 class="serif" style="margin:0;font-size:28px">Your weeks · ' + escapeHtml(activeTerm().label) + "</h3></div>" +
+      '<div class="table-wrap mine-table"><table><thead><tr><th>Week</th><th>Shift</th><th>Duty head</th><th>Team</th></tr></thead><tbody>' + rows + "</tbody></table></div></div>";
   }
 
   function rotaView() {
@@ -1281,10 +1492,10 @@
       const live = w.start <= t && t <= w.end;
       return "<tr" + (live ? ' class="mine"' : "") + "><td><b>Week " + w.week + '</b><div class="muted">' + escapeHtml(w.label) + "</div>" + (live ? '<span class="chip live">This week</span>' : "") + "</td><td>" + chips(w.day, user.name) + "</td><td>" + chips(w.night, user.name) + "</td></tr>";
     }).join("");
-    return '<div class="section-head"><div><h2 class="serif" style="margin:0">Duty rota · ' + escapeHtml(activeTerm().label) + '</h2><p class="muted">First name on each list is the duty head for that shift.</p></div><div class="btn-row no-print"><button class="btn gold" id="print-btn">Print / save PDF</button></div></div>' +
+    return '<div id="sec-rota"><div class="section-head"><div><h2 class="serif" style="margin:0">Duty rota · ' + escapeHtml(activeTerm().label) + '</h2><p class="muted">First name on each list is the duty head for that shift.</p></div><div class="btn-row no-print"><button class="btn gold" id="print-btn">Print / save PDF</button></div></div>' +
       '<div class="print-only" style="text-align:center;margin-bottom:12px"><img src="badge.jpg" width="72" alt=""><h2 style="margin:6px 0 0">' + SCHOOL.fullName + "</h2><div>DUTY ROTA FOR " + escapeHtml(activeTerm().label.toUpperCase()) + "</div><div>" + SCHOOL.motto + "</div></div>" +
       '<div class="table-wrap"><table><thead><tr><th>Date / week</th><th>Day duty</th><th>Night duty</th></tr></thead><tbody>' + rows + "</tbody></table></div>" +
-      '<p class="hint">Source rota for ' + escapeHtml(activeTerm().label) + " · Plus Two High School — Bushenyi.</p>";
+      '<p class="hint" id="sec-live">Source rota for ' + escapeHtml(activeTerm().label) + " · Plus Two High School — Bushenyi. The live week is marked on the sheet.</p></div>";
   }
 
   function plannerView() {
@@ -1295,10 +1506,10 @@
     const adminForm = isEditor(user) ? '<form class="card" id="plan-form" style="margin-bottom:14px"><h3>Add or adjust an activity</h3><p class="hint">Type the date and title, or scan a printed planner below.</p><div class="grid three"><label class="field"><span>Date</span><input type="date" name="date" value="' + todayISO() + '"></label><label class="field"><span>Type</span><select name="kind"><option>admin</option><option>staff</option><option selected>academic</option><option>exam</option><option>uneb</option><option>students</option><option>house</option><option>celebration</option><option>prefects</option><option>ceremony</option><option>parents</option></select></label><label class="field"><span>Activity</span><input name="title" required></label></div><button class="btn" type="submit">Save activity</button></form>' +
       '<div class="card" style="margin-bottom:14px"><h3>Scan a printed planner</h3><p class="hint">Upload a photo or take one with the camera. The reader copies the words so you can correct them before saving. Photos stay on this phone and are not uploaded.</p><div class="scan-actions"><label class="btn ghost">Upload a photo<input type="file" id="plan-file" accept="image/jpeg,image/png,image/webp,image/heic,image/heif,image/*" hidden></label><label class="btn ghost">Take a photo<input type="file" id="plan-camera" accept="image/*" capture="environment" hidden></label></div><div id="plan-preview" class="scan-preview"' + (safeBlobUrl(window._planFileUrl) ? "" : " hidden") + ">" + (safeBlobUrl(window._planFileUrl) ? '<img src="' + safeBlobUrl(window._planFileUrl) + '" alt="Planner photo">' : "") + '</div><div class="btn-row" style="margin-top:8px"><button class="btn" id="plan-read" type="button">Read the photo</button></div><p class="hint" id="plan-scan-note"></p><textarea id="plan-text" class="scan-box" maxlength="20000" placeholder="One activity per line, for example: 2026-09-14 Reporting of students">' + escapeHtml(window._planScanText || "") + '</textarea><div class="btn-row" style="margin-top:8px"><button class="btn" id="plan-parse" type="button">Build activities from text</button></div></div>' +
       draftPlannerHtml() : "";
-    return '<div class="banner-lead"><div class="card"><h3>Termly planner</h3><p class="muted">Official programme for ' + escapeHtml(activeTerm().label) + ". After login, sync these dates into Google Calendar so they sit next to your duty weeks.</p><div class=\"btn-row\"><button class=\"btn\" id=\"sync-all\">Sync planner + my duty</button><button class=\"btn ghost\" id=\"print-btn\">Print planner</button></div></div><div class=\"lead-photo\" title=\"School leadership\"></div></div>" +
-      adminForm +
+    return '<div id="sec-programme"><div class="banner-lead"><div class="card"><h3>Termly planner</h3><p class="muted">Official programme for ' + escapeHtml(activeTerm().label) + ". After login, sync these dates into Google Calendar so they sit next to your duty weeks.</p><div class=\"btn-row\"><button class=\"btn\" id=\"sync-all\">Sync planner + my duty</button><button class=\"btn ghost\" id=\"print-btn\">Print planner</button></div></div><div class=\"lead-photo\" title=\"School leadership\"></div></div>" +
+      (adminForm ? '<div id="sec-add">' + adminForm + "</div>" : "") +
       '<div class="table-wrap"><table><thead><tr><th>Date</th><th>Activity</th><th>Type</th><th class="no-print"></th></tr></thead><tbody>' + rows + "</tbody></table></div>" +
-      '<p class="hint">NB: Deadline for submission of marks is one week after the last day of every exam set.</p>';
+      '<p class="hint">NB: Deadline for submission of marks is one week after the last day of every exam set.</p></div>';
   }
 
   function monthMatrix(year, month) {
@@ -1359,10 +1570,10 @@
           : '<p class="muted">No duty or planner item on this day. Tap another date.</p>') +
         "</div>"
       : '<div class="agenda card"><p class="muted">Tap a day to see what is on.</p></div>';
-    return '<div class="section-head"><h2 class="serif" style="margin:0">' + label + '</h2><div class="btn-row"><button class="btn ghost" id="cal-prev">Prev</button><button class="btn ghost" id="cal-today">Today</button><button class="btn ghost" id="cal-next">Next</button></div></div>' +
+    return '<div id="sec-month"><div class="section-head"><h2 class="serif" style="margin:0">' + label + '</h2><div class="btn-row"><button class="btn ghost" id="cal-prev">Prev</button><button class="btn ghost" id="cal-today">Today</button><button class="btn ghost" id="cal-next">Next</button></div></div>' +
       '<div class="gcal">' + ["S","M","T","W","T","F","S"].map((d) => '<div class="dow">' + d + "</div>").join("") + cells + "</div>" +
-      '<p class="hint cal-legend"><i class="dot gold"></i> Your duty &nbsp;<i class="dot green"></i> Day duty &nbsp;<i class="dot navy"></i> Night duty &nbsp;<i class="dot teal"></i> Planner &nbsp;<i class="dot rose"></i> Exam / UNEB · three dots = a busy day</p>' +
-      agenda;
+      '<p class="hint cal-legend"><i class="dot gold"></i> Your duty &nbsp;<i class="dot green"></i> Day duty &nbsp;<i class="dot navy"></i> Night duty &nbsp;<i class="dot teal"></i> Planner &nbsp;<i class="dot rose"></i> Exam / UNEB · three dots = a busy day</p></div>' +
+      '<div id="sec-agenda">' + agenda + "</div>";
   }
 
   function adminView() {
@@ -1382,15 +1593,15 @@
       }).join("") + "</div>";
     }
     const draft = window._scanText || "";
-    return '<div class="section-head"><div><h2 class="serif" style="margin:0">Enter duty · ' + escapeHtml(t.label) + '</h2><p class="muted">Only Kenneth, the Headteacher and Teacher Arch can publish or change a rota. Type it, upload a photo, or take a photo with the camera.</p></div><div class="btn-row"><button class="btn ghost" id="new-week">New week</button><button class="btn gold" id="print-btn">Print rota</button></div></div>' +
+    return '<div id="sec-enter"><div class="section-head"><div><h2 class="serif" style="margin:0">Enter duty · ' + escapeHtml(t.label) + '</h2><p class="muted">Only Kenneth, the Headteacher and Teacher Arch can publish or change a rota. Type it, upload a photo, or take a photo with the camera.</p></div><div class="btn-row"><button class="btn ghost" id="new-week">New week</button><button class="btn gold" id="print-btn">Print rota</button></div></div>' +
       '<form class="card" id="new-term-form" style="margin-bottom:14px"><h3>Open another year or term</h3><p class="muted">Teachers keep the same logins. You pick the year and term, then type or scan that term’s sheet.</p><div class="grid three"><label class="field"><span>Year</span><input name="year" type="number" min="2024" max="2040" value="' + (t.year + (t.term === 3 ? 1 : 0)) + '" required></label><label class="field"><span>Term</span><select name="term"><option value="1">Term I</option><option value="2">Term II</option><option value="3">Term III</option></select></label><div class="field"><span>&nbsp;</span><button class="btn" type="submit">Create empty term</button></div></div></form>' +
       '<div class="grid two" style="margin-bottom:14px"><div class="card"><h3>Type the rota</h3><p class="hint">One week per block. First names on Day / Night become duty heads. You check the table before anything is saved.</p><textarea id="rota-text" class="scan-box" placeholder="Week 1 | 2027-01-12 | 2027-01-18&#10;Day: Atuhaire Joan, Tumwine Micheal&#10;Night: Barigye Denis, Ayebare Betty"></textarea><div class="btn-row"><button class="btn" id="parse-text">Build weeks from text</button></div><p class="hint" id="parse-note"></p></div>' +
-      '<div class="card"><h3>Scan a printed sheet</h3><p class="hint">Upload a photo from the phone, or take one with the camera. The reader copies the words so you can correct names, then check the table before saving. Photos stay on this phone and are not uploaded.</p><div class="scan-actions"><label class="btn ghost">Upload a photo<input type="file" id="scan-file" accept="image/jpeg,image/png,image/webp,image/heic,image/heif,image/*" hidden></label><label class="btn ghost">Take a photo<input type="file" id="scan-camera" accept="image/*" capture="environment" hidden></label></div><div id="scan-preview" class="scan-preview"' + (safeBlobUrl(window._scanFileUrl) ? "" : " hidden") + ">" + (safeBlobUrl(window._scanFileUrl) ? '<img src="' + safeBlobUrl(window._scanFileUrl) + '" alt="Rota photo">' : "") + '</div><div class="btn-row" style="margin-top:8px"><button class="btn" id="scan-read">Read the photo</button></div><p class="hint" id="scan-note"></p><textarea id="scan-text" class="scan-box" maxlength="20000" placeholder="Words from the photo appear here.">' + escapeHtml(draft) + "</textarea></div></div>" +
+      '<div class="card" id="sec-scan"><h3>Scan a printed sheet</h3><p class="hint">Upload a photo from the phone, or take one with the camera. The reader copies the words so you can correct names, then check the table before saving. Photos stay on this phone and are not uploaded.</p><div class="scan-actions"><label class="btn ghost">Upload a photo<input type="file" id="scan-file" accept="image/jpeg,image/png,image/webp,image/heic,image/heif,image/*" hidden></label><label class="btn ghost">Take a photo<input type="file" id="scan-camera" accept="image/*" capture="environment" hidden></label></div><div id="scan-preview" class="scan-preview"' + (safeBlobUrl(window._scanFileUrl) ? "" : " hidden") + ">" + (safeBlobUrl(window._scanFileUrl) ? '<img src="' + safeBlobUrl(window._scanFileUrl) + '" alt="Rota photo">' : "") + '</div><div class="btn-row" style="margin-top:8px"><button class="btn" id="scan-read">Read the photo</button></div><p class="hint" id="scan-note"></p><textarea id="scan-text" class="scan-box" maxlength="20000" placeholder="Words from the photo appear here.">' + escapeHtml(draft) + "</textarea></div></div>" +
       draftRotaHtml() +
       '<div class="grid two"><div class="card"><label class="field"><span>Week</span><select id="week-sel">' +
       state.weeks.map((w) => '<option value="' + escapeHtml(w.id) + '"' + (w.id === week.id ? " selected" : "") + ">Week " + w.week + " · " + escapeHtml(w.label) + "</option>").join("") +
       '</select></label><div class="grid two"><label class="field"><span>Start</span><input type="date" id="w-start" value="' + week.start + '"></label><label class="field"><span>End</span><input type="date" id="w-end" value="' + week.end + '"></label></div><div class="grid two">' + col("day", "Day") + col("night", "Night") + "</div></div>" +
-      '<div class="card"><h3>Who may edit</h3><p>Kenneth, the Headteacher and Teacher Arch. Everyone else can view their weeks and the published rota for any year or term.</p><p class="muted">Signed in as ' + escapeHtml(user.name) + " · editing " + escapeHtml(t.label) + ".</p></div></div>" + resetCardHtml();
+      '<div class="card"><h3>Who may edit</h3><p>Kenneth, the Headteacher and Teacher Arch. Everyone else can view their weeks and the published rota for any year or term.</p><p class="muted">Signed in as ' + escapeHtml(user.name) + " · editing " + escapeHtml(t.label) + ".</p></div></div></div>" + resetCardHtml();
   }
 
   function resetCardHtml() {
@@ -1464,10 +1675,10 @@
       "<tr><td>" + escapeHtml(s.name) + "</td><td>" + escapeHtml(s.username) + '</td><td><select class="role-sel" data-id="' + escapeHtml(s.id) + '"><option value="teacher"' + (s.role === "teacher" ? " selected" : "") + '>teacher</option><option value="admin"' + (s.role === "admin" ? " selected" : "") + '>admin</option><option value="superadmin"' + (s.role === "superadmin" ? " selected" : "") + ">superadmin</option></select></td><td>" +
       (s.id !== user.id ? '<button class="btn small danger rm-staff" data-id="' + escapeHtml(s.id) + '">Remove</button>' : '<span class="chip head">you</span>') + "</td></tr>"
     ).join("");
-    return '<div class="hero"><span class="motto">DEVELOPER CONTROL</span><h2>Full command of DutyDesk</h2><p>Manage the staff list and roles, export the official rota, or restore the stamped Term III 2026 sheet. Passwords are kept in Supabase only.</p></div>' +
+    return '<div id="sec-staff"><div class="section-head"><div><h2 class="serif" style="margin:0">Full command of DutyDesk</h2><p class="muted">Manage the staff list and roles, export the official rota, or restore the stamped Term III 2026 sheet. Passwords are kept in Supabase only.</p></div></div>' +
       '<div class="grid two"><form class="card" id="staff-form"><h3>Add staff to the list</h3><label class="field"><span>Full name</span><input name="name" required></label><label class="field"><span>Username (optional)</span><input name="username" placeholder="auto from name"></label><label class="field"><span>First password</span><input name="password" type="password" minlength="8" required placeholder="At least 8 characters"></label><label class="field"><span>Role</span><select name="role"><option value="teacher">Teacher</option><option value="admin">Admin / duty office</option><option value="superadmin">Super Admin</option></select></label><button class="btn" type="submit">Add staff and sign-in</button><p class="hint">This creates their login and staff profile together. Give them the password privately.</p><p class="ok" id="staff-note"></p><p class="error" id="staff-error" role="alert"></p></form>' +
-      '<div class="card"><h3>Dataset</h3><p class="muted">Passwords are kept only in Supabase and never shown here. Export JSON after you publish a new term so other devices can import it.</p><div class="btn-row"><button class="btn" id="export-json">Download JSON</button><label class="btn ghost">Import JSON<input type="file" id="import-json" accept="application/json" hidden></label><button class="btn danger" id="restore">Restore official rota</button></div></div></div>' +
-      '<div class="table-wrap" style="margin-top:16px"><table><thead><tr><th>Name</th><th>Username</th><th>Role</th><th></th></tr></thead><tbody>' + rows + "</tbody></table></div>";
+      '<div class="card" id="sec-data"><h3>Dataset</h3><p class="muted">Passwords are kept only in Supabase and never shown here. Export JSON after you publish a new term so other devices can import it.</p><div class="btn-row"><button class="btn" id="export-json">Download JSON</button><label class="btn ghost">Import JSON<input type="file" id="import-json" accept="application/json" hidden></label><button class="btn danger" id="restore">Restore official rota</button></div></div></div>' +
+      '<div class="table-wrap" style="margin-top:16px"><table><thead><tr><th>Name</th><th>Username</th><th>Role</th><th></th></tr></thead><tbody>' + rows + "</tbody></table></div></div>";
   }
 
   function bind() {
@@ -1773,6 +1984,62 @@
     if (pushOn) pushOn.onclick = () => togglePush(true);
     if (user && window._pushSyncedFor !== user.id) { window._pushSyncedFor = user.id; pushSync().catch(function () {}); }
     paintPush();
+    bindDeskMotion();
+    const bellBtn = document.getElementById("bell-btn");
+    if (bellBtn) bellBtn.onclick = () => { go("/news"); };
+    const tabFab = document.getElementById("tab-fab");
+    if (tabFab) tabFab.onclick = () => { go("/news"); };
+    const alertEnable = document.getElementById("alert-enable");
+    if (alertEnable) alertEnable.onclick = async () => {
+      await togglePush(true);
+      const note = document.getElementById("alert-note");
+      const st = window._pushState;
+      if (note && st !== "on") note.textContent = ALERT_STATUS[st] || "Could not turn alerts on for this phone.";
+    };
+    const alertTest = document.getElementById("alert-test");
+    if (alertTest) alertTest.onclick = () => sendTestAlert();
+    const broadcastForm = document.getElementById("broadcast-form");
+    if (broadcastForm) broadcastForm.onsubmit = async (e) => {
+      e.preventDefault();
+      const err = document.getElementById("broadcast-err");
+      const ok = document.getElementById("broadcast-ok");
+      if (err) err.textContent = "";
+      if (ok) ok.textContent = "";
+      if (!isEditor(user)) return;
+      const fd = new FormData(broadcastForm);
+      const title = String(fd.get("title") || "").trim();
+      const body = String(fd.get("body") || "").trim();
+      const category = String(fd.get("category") || "General");
+      if (!title || !body) { if (err) err.textContent = "Write a title and a message."; return; }
+      const sb = sbClient();
+      if (!sb) { if (err) err.textContent = "The school server could not be reached. Check your data connection."; return; }
+      const btn = broadcastForm.querySelector("button[type=submit]");
+      if (btn) { btn.disabled = true; btn.textContent = "Sending…"; }
+      try {
+        const res = await sb.functions.invoke(BROADCAST_FUNCTION, { body: { action: "send", title: title, body: body, category: category } });
+        if (res.error || !(res.data && res.data.ok)) {
+          let text = "Staff broadcasts are not on the school server yet.";
+          try {
+            if (res.error && res.error.context) {
+              const j = await res.error.context.json();
+              const raw = String((j && (j.error || j.message)) || "");
+              if (raw && !/not found|404|failed to send/i.test(raw)) text = raw;
+            } else if (res.data && res.data.error && !/not found/i.test(res.data.error)) text = res.data.error;
+          } catch (ex) {}
+          if (err) err.textContent = text;
+          return;
+        }
+        broadcastForm.reset();
+        if (ok) ok.textContent = "Broadcast sent. Phones with alerts on: " + (res.data.sent || 0) + ".";
+        await loadBroadcasts();
+        render();
+      } catch (ex) {
+        if (err) err.textContent = "Staff broadcasts are not on the school server yet.";
+      } finally {
+        const b2 = broadcastForm.querySelector("button[type=submit]");
+        if (b2) { b2.disabled = false; b2.textContent = "Send broadcast"; }
+      }
+    };
     const menuBtn = document.getElementById("menu-btn");
     if (menuBtn) menuBtn.onclick = () => { window._menuOpen = !window._menuOpen; window._termOpen = false; render(); };
     const menuScrim = document.getElementById("menu-scrim");
@@ -2228,8 +2495,68 @@
     else if (path === "/log") inner = logView();
     else if (path === "/admin") inner = isEditor(user) ? adminView() : homeView();
     else if (path === "/control") inner = isSuper(user) ? controlView() + resetCardHtml() : homeView();
+    else if (path === "/news") inner = newsView();
     root.innerHTML = shell(inner);
     bind();
+    if (path === "/news" && !window._newsFetch) {
+      window._newsFetch = true;
+      loadBroadcasts().then(function () {
+        if (route() !== "/news") return;
+        const keep = window._deskScrollTop || 0;
+        root.innerHTML = shell(newsView());
+        bind();
+        const scroller = document.getElementById("desk-scroll");
+        if (scroller) scroller.scrollTop = keep;
+        markBroadcastsRead().catch(function () {});
+      }).catch(function () {});
+    }
+  }
+
+  function bindDeskMotion() {
+    const scroller = document.getElementById("desk-scroll");
+    const hero = document.getElementById("desk-hero");
+    const carousel = document.getElementById("hero-carousel");
+    const dotsEl = document.getElementById("hero-dots");
+    const dots = dotsEl;
+    const pills = document.getElementById("pill-row");
+    if (!scroller) return;
+    const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (window._deskScrollRoute === route() && window._deskScrollTop) scroller.scrollTop = window._deskScrollTop;
+    window._deskScrollRoute = route();
+    let ticking = false;
+    const paint = () => {
+      ticking = false;
+      const y = scroller.scrollTop;
+      window._deskScrollTop = y;
+      if (!reduce) {
+        const shift = "translate3d(0," + Math.round(y * -0.42) + "px,0)";
+        const fade = String(Math.max(0.28, 1 - y / 340));
+        if (carousel) { carousel.style.transform = shift; carousel.style.opacity = fade; }
+        if (dotsEl) { dotsEl.style.transform = shift; dotsEl.style.opacity = fade; }
+      }
+      if (pills) pills.classList.toggle("is-stuck", y > 12);
+    };
+    scroller.addEventListener("scroll", () => {
+      if (!ticking) { ticking = true; requestAnimationFrame(paint); }
+    }, { passive: true });
+    paint();
+    if (pills) {
+      pills.querySelectorAll(".pill").forEach((btn) => {
+        btn.onclick = () => {
+          pills.querySelectorAll(".pill").forEach((p) => p.classList.remove("active"));
+          btn.classList.add("active");
+          const target = document.getElementById(btn.dataset.sec);
+          if (target) target.scrollIntoView({ behavior: reduce ? "auto" : "smooth", block: "start" });
+        };
+      });
+    }
+    if (carousel && dots) {
+      const paintDots = () => {
+        const i = Math.round(carousel.scrollLeft / Math.max(1, carousel.clientWidth - 18));
+        dots.querySelectorAll("i").forEach((d, n) => d.classList.toggle("on", n === i));
+      };
+      carousel.addEventListener("scroll", () => { requestAnimationFrame(paintDots); }, { passive: true });
+    }
   }
 
   window.addEventListener("beforeinstallprompt", (e) => {
@@ -2239,8 +2566,20 @@
   window.addEventListener("hashchange", function () {
     window._menuOpen = false;
     window._termOpen = false;
+    window._deskScrollTop = 0;
+    window._newsFetch = false;
     render();
   });
+  if ("serviceWorker" in navigator) {
+    navigator.serviceWorker.addEventListener("message", function (event) {
+      const data = event.data || {};
+      if (data.type !== "p2-open" || !data.url) return;
+      try {
+        const next = new URL(data.url, location.origin);
+        if (next.hash) location.hash = next.hash;
+      } catch (e) {}
+    });
+  }
   restoreAuth().then(function () {
     render();
     if (!user) return;
