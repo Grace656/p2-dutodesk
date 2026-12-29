@@ -1199,7 +1199,8 @@
   }
   function dayChipLabel(iso) {
     const today = todayISO();
-    const short = parseISO(iso).toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short" });
+    const d = parseISO(iso);
+    const short = d.toLocaleDateString("en-GB", { weekday: "short" }) + ", " + d.getDate() + " " + d.toLocaleDateString("en-GB", { month: "short" });
     if (iso === today) return "Today · " + short;
     if (iso === addDays(today, -1)) return "Yesterday · " + short;
     return short;
@@ -1298,7 +1299,6 @@
     const shown = members.slice(0, 3);
     const extra = members.length - shown.length;
     const online = window._deskOnline || [];
-    const onlineAvs = online.slice(0, 3).map((p) => avatarHtml(p.name, p.username, "sm")).join("");
     return '<div class="dl-head">' +
       '<div class="dl-avs">' + shown.map((n) => {
         const stf = (state.staff || []).find((s) => aliases(s).indexOf(n) !== -1);
@@ -1307,7 +1307,6 @@
       '<div class="dl-head-copy"><b>' + (st.shift === "night" ? "Night" : "Day") + " team · Week " + escapeHtml(String(w.week)) + "</b>" +
       "<span>" + members.length + " member" + (members.length === 1 ? "" : "s") +
       (online.length ? " · " + online.length + " online" : "") + "</span>" +
-      (onlineAvs ? '<div class="dl-online-avs" id="online-avs">' + onlineAvs + "</div>" : '<div class="dl-online-avs" id="online-avs" hidden></div>') +
       "</div>" + shiftSwitchHtml(st) + "</div>";
   }
   function sundayReportHtml(w, shift, notes) {
@@ -2162,22 +2161,30 @@
         notesEl.querySelectorAll(".dl-thumb").forEach((btn) => { btn.onclick = () => openAttach(btn.dataset.path, true); });
         notesEl.querySelectorAll(".dl-file").forEach((btn) => { btn.onclick = () => openAttach(btn.dataset.path, false); });
       }
-      async function probeDeskCaps(sb) {
+      async function probeDeskCaps(sb, chats, notes) {
         if (window._deskCapsProbed) return;
         window._deskCapsProbed = true;
-        const chatProbe = await sb.from("duty_chat").select("attachment_path").limit(1);
-        window._deskAttachReady = !(chatProbe.error && missingSchema(chatProbe.error));
+        let sample = (chats && chats[0]) || (notes && notes[0]) || null;
+        if (!sample) {
+          const anyChat = await sb.from("duty_chat").select("*").limit(1);
+          sample = (anyChat.data && anyChat.data[0]) || null;
+        }
+        if (!sample) {
+          const anyNote = await sb.from("duty_notes").select("*").limit(1);
+          sample = (anyNote.data && anyNote.data[0]) || null;
+        }
+        const colsReady = !!(sample && Object.prototype.hasOwnProperty.call(sample, "attachment_path"));
+        window._deskAttachReady = colsReady;
+        window._deskReadsReady = false;
+        window._deskBucketReady = false;
+        if (!colsReady) return;
         const readProbe = await sb.from("duty_chat_reads").select("user_id").limit(1);
-        window._deskReadsReady = !(readProbe.error && missingSchema(readProbe.error));
+        window._deskReadsReady = !readProbe.error;
         try {
           const buck = await sb.storage.from(ATTACH_BUCKET).list("", { limit: 1 });
           window._deskBucketReady = !buck.error;
         } catch (e) {
           window._deskBucketReady = false;
-        }
-        if (window._deskAttachReady === false || window._deskBucketReady === false || window._deskReadsReady) {
-          const clip = document.querySelector(".dl-clip");
-          if (clip && (window._deskAttachReady === false || window._deskBucketReady === false)) clip.remove();
         }
       }
       async function markChatRead(sb, w, shift) {
@@ -2201,28 +2208,16 @@
         }
         const attachBefore = window._deskAttachReady;
         const bucketBefore = window._deskBucketReady;
-        await probeDeskCaps(sb);
+        const termId = activeTerm().id;
+        let chatsRes = await sb.from("duty_chat").select("*").eq("term_id", termId).eq("week_id", w.id).eq("shift", shift).order("created_at", { ascending: true });
+        let notesRes = await sb.from("duty_notes").select("*").eq("term_id", termId).eq("week_id", w.id).eq("shift", shift).order("note_date", { ascending: true }).order("created_at", { ascending: true });
+        window._deskChats = chatsRes.data || [];
+        window._deskNotes = notesRes.data || [];
+        await probeDeskCaps(sb, window._deskChats, window._deskNotes);
         if (attachBefore !== window._deskAttachReady || bucketBefore !== window._deskBucketReady) {
           render();
           return;
         }
-        const termId = activeTerm().id;
-        const chatSel = window._deskAttachReady === false
-          ? "id, term_id, week_id, shift, body, author_name, author_username, created_at"
-          : "*";
-        const noteSel = chatSel + (window._deskAttachReady === false ? ", note_date" : "");
-        let chatsRes = await sb.from("duty_chat").select(chatSel).eq("term_id", termId).eq("week_id", w.id).eq("shift", shift).order("created_at", { ascending: true });
-        if (chatsRes.error && missingSchema(chatsRes.error)) {
-          window._deskAttachReady = false;
-          chatsRes = await sb.from("duty_chat").select("id, term_id, week_id, shift, body, author_name, author_username, created_at").eq("term_id", termId).eq("week_id", w.id).eq("shift", shift).order("created_at", { ascending: true });
-        }
-        let notesRes = await sb.from("duty_notes").select(window._deskAttachReady === false ? "id, term_id, week_id, shift, note_date, body, author_name, author_username, created_at" : "*").eq("term_id", termId).eq("week_id", w.id).eq("shift", shift).order("note_date", { ascending: true }).order("created_at", { ascending: true });
-        if (notesRes.error && missingSchema(notesRes.error)) {
-          window._deskAttachReady = false;
-          notesRes = await sb.from("duty_notes").select("id, term_id, week_id, shift, note_date, body, author_name, author_username, created_at").eq("term_id", termId).eq("week_id", w.id).eq("shift", shift).order("note_date", { ascending: true }).order("created_at", { ascending: true });
-        }
-        window._deskChats = chatsRes.data || [];
-        window._deskNotes = notesRes.data || [];
         if (window._deskReadsReady) {
           const reads = await sb.from("duty_chat_reads").select("user_id, last_read_at").eq("term_id", termId).eq("week_id", w.id).eq("shift", shift);
           if (reads.error && missingSchema(reads.error)) window._deskReadsReady = false;
@@ -2363,11 +2358,11 @@
         if (send) send.disabled = !String(box.value || "").trim() && !hasFile;
       }
       function liftComposer() {
-        const comp = document.querySelector(".dl-comp");
-        if (!comp || !window.visualViewport) return;
+        const page = document.querySelector(".log-page.is-chat");
+        if (!page || !window.visualViewport) return;
         const vv = window.visualViewport;
         const gap = Math.max(0, window.innerHeight - vv.height - vv.offsetTop);
-        comp.style.bottom = "calc(" + (86 + gap) + "px + env(safe-area-inset-bottom))";
+        page.style.paddingBottom = gap ? gap + "px" : "";
       }
 
       loadDesk().catch(function () {});
@@ -2407,10 +2402,10 @@
               const n = orderTeam(stNow.team).length;
               head.textContent = n + " member" + (n === 1 ? "" : "s") + (online.length ? " · " + online.length + " online" : "");
             }
-            const avs = document.getElementById("online-avs");
-            if (avs) {
-              avs.hidden = !online.length;
-              avs.innerHTML = online.slice(0, 4).map((p) => avatarHtml(p.name, p.username, "sm")).join("");
+            const avs = document.querySelector(".dl-avs");
+            if (avs && online.length) {
+              avs.innerHTML = online.slice(0, 3).map((p) => avatarHtml(p.name, p.username, "sm")).join("") +
+                (online.length > 3 ? '<span class="dl-av sm more">+' + (online.length - 3) + "</span>" : "");
             }
           }).subscribe(async (status) => {
             if (status === "SUBSCRIBED") {

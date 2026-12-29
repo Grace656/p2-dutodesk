@@ -1730,12 +1730,14 @@ html[data-theme="dark"] .desk-app .tabbar .tab.active { color: var(--gold-2); }
 .app-log .desk-sheet { background: #f1f3f2; }
 html[data-theme="dark"] .app-log .desk-sheet { background: #0b1c14; }
 .app-log .pill-row {
+  flex: 0 0 auto;
   margin: 12px 14px 8px;
   padding: 6px;
   gap: 4px;
   background: #fff;
   border-radius: 999px;
   box-shadow: 0 6px 18px rgba(7, 26, 18, 0.07);
+  min-height: 48px;
 }
 html[data-theme="dark"] .app-log .pill-row { background: #123d24; }
 .app-log .pill {
@@ -1743,6 +1745,8 @@ html[data-theme="dark"] .app-log .pill-row { background: #123d24; }
   text-align: center;
   padding: 9px 0;
   font-size: 15px;
+  min-height: 36px;
+  line-height: 1.2;
 }
 .app-log .page { padding: 0 0 8px; }
 .app-log.log-chat .desk-scroll {
@@ -1757,7 +1761,12 @@ html[data-theme="dark"] .app-log .pill-row { background: #123d24; }
   min-height: 0;
   display: flex;
   flex-direction: column;
+  overflow: hidden;
 }
+.app-log.log-chat .push-card,
+.app-log.log-chat .dl-week,
+.app-log.log-chat .dl-head,
+.app-log.log-chat .dl-comp { flex: 0 0 auto; }
 .app-log .log-page { max-width: none; }
 .app-log .dl-week { display: block; margin: 0 14px 8px; }
 .app-log .dl-week select {
@@ -1798,9 +1807,9 @@ html[data-theme="dark"] .app-log .pill-row { background: #123d24; }
 .dl-avs .dl-av.sm:first-child, .dl-online-avs .dl-av.sm:first-child { margin-left: 0; }
 .dl-av.more { background: #6b46c1; }
 .dl-head-copy { flex: 1; min-width: 0; }
-.dl-head-copy b { display: block; font-size: 15.5px; font-weight: 700; }
+.dl-head-copy b { display: block; font-size: 15.5px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .dl-head-copy span { display: block; font-size: 12.5px; color: #5f6f66; }
-.dl-online-avs { margin-top: 4px; }
+.dl-online-avs { display: none; }
 .dl-shift { flex: none; display: flex; background: #eef2ef; border-radius: 999px; padding: 3px; }
 .dl-shift button {
   border: 0;
@@ -1893,10 +1902,7 @@ html[data-theme="dark"] .app-log .pill-row { background: #123d24; }
   background: #f1f3f2;
 }
 .app-log.log-chat .dl-comp {
-  position: fixed;
-  left: 0;
-  right: 0;
-  bottom: 0;
+  position: relative;
   z-index: 18;
 }
 .dl-comp-box {
@@ -2119,7 +2125,13 @@ html[data-theme="dark"] .app-log .pill-row { background: #123d24; }
 .dl-note-file { display: block; margin-top: 8px; font-size: 13px; font-weight: 600; color: #5f6f66; }
 .dl-frow { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 8px; }
 .dl-frow .d { font-size: 12.5px; color: #5f6f66; font-weight: 600; display: flex; align-items: center; gap: 6px; }
-.dl-frow .d input { border: 0; background: transparent; font: inherit; color: inherit; padding: 0; }
+.dl-frow .d input {
+  position: absolute;
+  opacity: 0;
+  width: 1px;
+  height: 1px;
+}
+.dl-frow .d { position: relative; }
 .dl-frow .save {
   border: 0;
   background: #005c2d;
@@ -2221,7 +2233,8 @@ html[data-theme="dark"] .app-log .pill-row { background: #123d24; }
   gap: 6px;
 }
 .dl-seen-pop button { align-self: flex-end; border: 0; background: #005c2d; color: #f2d21b; border-radius: 10px; padding: 6px 12px; font-weight: 700; }
-.app-log .push-card { margin: 0 14px 8px; }
+.app-log .push-card { margin: 0 14px 8px; padding: 8px 12px; }
+.app-log .push-card span { font-size: 12px; }
 html[data-theme="dark"] .dl-head,
 html[data-theme="dark"] .dl-nc,
 html[data-theme="dark"] .dl-form,
