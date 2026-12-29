@@ -9,9 +9,12 @@ This is a static website (no build step). Sign-in, data, alerts and password res
 2. In Vercel: Add New Project, import the repository, Framework Preset "Other", then Deploy.
 
 ## Files
-- `index.html`, `app.js`, `styles.css`, `data.js`: the app.
+- `index.html`, `app.js`, `styles.css`, `data.js`, `theme.js`, `boot.js`: the app.
 - `sw.js`, `manifest.json`: installing on the phone, offline shell and message alerts.
+- `vercel.json`: security headers, including the Content-Security-Policy.
 - `supabase-config.js`: the Supabase project address and public key. The public key is meant to be in the website. Never put the `service_role` key anywhere in this folder.
+- `supabase/functions/super-action`: the Edge Function for password resets and message alerts. Secrets stay in the Supabase dashboard, not in this folder.
+- `supabase/migrations`: database checks for field lengths and the staff / push RPCs.
 - `badge.jpg`, `campus.jpg`, `leadership.jpg`, `log-bg.jpg`, `favicon.ico`: pictures.
 
 ## If the website address ever changes
