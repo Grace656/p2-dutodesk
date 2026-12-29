@@ -1,4 +1,4 @@
-const CACHE = "dutodesk-shell-v22";
+const CACHE = "dutodesk-shell-v25";
 const SHELL = [
   "/",
   "/index.html",
@@ -9,7 +9,12 @@ const SHELL = [
   "/theme.js",
   "/boot.js",
   "/badge.jpg",
-  "/manifest.json"
+  "/manifest.json",
+  "/fonts/ubuntu-400.woff2",
+  "/fonts/ubuntu-500.woff2",
+  "/fonts/ubuntu-700.woff2",
+  "/fonts/ubuntu-mono-400.woff2",
+  "/fonts/lora-600.woff2"
 ];
 
 self.addEventListener("install", (event) => {

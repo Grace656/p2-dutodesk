@@ -1162,12 +1162,107 @@
     const id = window._deskWeekId;
     return state.weeks.find((w) => w.id === id) || currentWeek() || state.weeks[0] || null;
   }
-  function logView() {
-    const w = deskWeek();
-    if (!w) {
-      return '<div class="hero"><span class="motto">DUTY LOG</span><h2>No published week</h2><p>Publish a rota first, then this page can hold the week chat and daily notes.</p></div>';
+  const NOTE_CATS = ["Visitors", "Incidents", "Sick students", "General"];
+  const ATTACH_BUCKET = "duty-attachments";
+  const ATTACH_MAX = 10 * 1024 * 1024;
+  const ATTACH_MIME = { "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp", "image/gif": "gif", "application/pdf": "pdf" };
+  const AV_COLORS = ["#c0561a", "#1f6fb2", "#b83280", "#6b46c1", "#0f766e", "#b45309", "#be123c", "#1d4ed8"];
+  const CAT_STYLE = {
+    Visitors: { color: "#1f5fa8", bg: "#e6effa", dot: "#1f5fa8" },
+    Incidents: { color: "#b42318", bg: "#fbe9e7", dot: "#b42318" },
+    "Sick students": { color: "#a8650a", bg: "#fdf1dc", dot: "#a8650a" },
+    General: { color: "#3d4a43", bg: "#eef2ef", dot: "#5f6f66" }
+  };
+  function logTab() {
+    return window._logTab === "notes" ? "notes" : "chat";
+  }
+  function hashColor(key) {
+    const s = String(key || "");
+    let h = 0;
+    for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) >>> 0;
+    return AV_COLORS[h % AV_COLORS.length];
+  }
+  function kampalaDate(iso) {
+    try {
+      return new Date(iso).toLocaleDateString("en-CA", { timeZone: "Africa/Kampala" });
+    } catch (e) {
+      return String(iso || "").slice(0, 10);
     }
-    window._deskWeekId = w.id;
+  }
+  function fmtTime(iso) {
+    if (!iso) return "";
+    try {
+      return new Date(iso).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", hour12: false, timeZone: "Africa/Kampala" });
+    } catch (e) {
+      return String(iso).slice(11, 16);
+    }
+  }
+  function dayChipLabel(iso) {
+    const today = todayISO();
+    const d = parseISO(iso);
+    const short = d.toLocaleDateString("en-GB", { weekday: "short" }) + ", " + d.getDate() + " " + d.toLocaleDateString("en-GB", { month: "short" });
+    if (iso === today) return "Today · " + short;
+    if (iso === addDays(today, -1)) return "Yesterday · " + short;
+    return short;
+  }
+  function formatChatHtml(text) {
+    const escaped = escapeHtml(text);
+    return escaped.replace(/\n/g, "<br>").replace(/(https?:\/\/[^\s<]+)/g, function (url) {
+      return '<a href="' + url + '" target="_blank" rel="noopener noreferrer">' + url + "</a>";
+    });
+  }
+  function parseNoteBody(body) {
+    const raw = String(body || "");
+    const m = raw.match(/^\[(Visitors|Incidents|Sick students|General)\]\s*([\s\S]*)$/);
+    if (m) return { cat: m[1], text: m[2] };
+    const low = raw.toLowerCase();
+    if (/\b(visitor|parent|guardian|guest)s?\b/.test(low)) return { cat: "Visitors", text: raw };
+    if (/\b(incident|broke|broken|crack|fight|injur|accident|theft)\b/.test(low)) return { cat: "Incidents", text: raw };
+    if (/\b(sick|sick bay|unwell|fever|clinic|nurse)\b/.test(low)) return { cat: "Sick students", text: raw };
+    return { cat: "General", text: raw };
+  }
+  function packNoteBody(cat, text) {
+    const label = NOTE_CATS.indexOf(cat) !== -1 ? cat : "General";
+    return "[" + label + "] " + String(text || "").trim();
+  }
+  function staffByUsername(username) {
+    const u = String(username || "").toLowerCase();
+    return (state.staff || []).find((s) => String(s.username || "").toLowerCase() === u) || null;
+  }
+  function roleTagFor(name, username, team) {
+    const head = orderTeam(team)[0];
+    if (head && (name === head || (staffByUsername(username) && aliases(staffByUsername(username)).indexOf(head) !== -1))) return "Duty head";
+    const st = staffByUsername(username);
+    if (st && st.title && st.title !== "Teacher" && st.title !== "Staff") return st.title;
+    return "";
+  }
+  function missingSchema(error) {
+    const msg = String((error && (error.message || error.code || error.statusCode)) || "").toLowerCase();
+    return /42p01|42703|pgrst20[045]|schema cache|does not exist|could not find|attachment_/.test(msg);
+  }
+  function newUuid() {
+    if (window.crypto && crypto.randomUUID) return crypto.randomUUID();
+    return "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, function (c) {
+      const r = Math.random() * 16 | 0;
+      return (c === "x" ? r : (r & 0x3 | 0x8)).toString(16);
+    });
+  }
+  function avatarHtml(name, username, size) {
+    const label = initials(name) || "?";
+    return '<span class="dl-av' + (size === "sm" ? " sm" : "") + '" style="background:' + hashColor(username || name) + '">' + escapeHtml(label) + "</span>";
+  }
+  function isImageType(type) {
+    return String(type || "").indexOf("image/") === 0;
+  }
+  function attachChipHtml(row) {
+    if (!row || !row.attachment_path) return "";
+    const name = escapeHtml(row.attachment_name || "Attachment");
+    if (isImageType(row.attachment_type)) {
+      return '<button type="button" class="dl-thumb" data-path="' + escapeHtml(row.attachment_path) + '" data-name="' + name + '"><img alt="' + name + '" data-signed="' + escapeHtml(row.attachment_path) + '"></button>';
+    }
+    return '<button type="button" class="dl-file" data-path="' + escapeHtml(row.attachment_path) + '" data-name="' + name + '"><span>PDF</span>' + name + "</button>";
+  }
+  function logShiftState(w) {
     const myShifts = weekShiftsFor(w, user);
     const canNotesDay = onTeam(w.day, user) || isHeadTeacher();
     const canNotesNight = onTeam(w.night, user) || isHeadTeacher();
@@ -1178,28 +1273,116 @@
     if (window._deskShift === "day" && !showDay && showNight) window._deskShift = "night";
     if (window._deskShift === "night" && !showNight && showDay) window._deskShift = "day";
     const shift = window._deskShift || defaultShift;
-    const canChat = canOpenChat(w, shift, user);
-    const canNotes = shift === "day" ? canNotesDay : canNotesNight;
+    return {
+      shift: shift,
+      showDay: showDay,
+      showNight: showNight,
+      canChat: canOpenChat(w, shift, user),
+      canNotes: shift === "day" ? canNotesDay : canNotesNight,
+      team: shift === "night" ? w.night : w.day
+    };
+  }
+  function shiftSwitchHtml(st) {
+    if (!st.showDay && !st.showNight) return "";
+    return '<div class="dl-shift">' +
+      (st.showDay ? '<button type="button" class="' + (st.shift === "day" ? "on" : "") + '" id="shift-day">Day</button>' : "") +
+      (st.showNight ? '<button type="button" class="' + (st.shift === "night" ? "on" : "") + '" id="shift-night">Night</button>' : "") +
+      "</div>";
+  }
+  function weekSelectHtml(w, compact) {
+    return '<label class="dl-week' + (compact ? " compact" : "") + '"><span class="sr-only">Week</span><select id="desk-week">' +
+      state.weeks.map((x) => '<option value="' + escapeHtml(x.id) + '"' + (x.id === w.id ? " selected" : "") + ">" + (compact ? "W" : "Week ") + escapeHtml(String(x.week)) + "</option>").join("") +
+      "</select></label>";
+  }
+  function teamHeadHtml(w, st) {
+    const members = orderTeam(st.team);
+    const shown = members.slice(0, 2);
+    const extra = members.length - shown.length;
+    const online = window._deskOnline || [];
+    return '<div class="dl-head">' +
+      '<div class="dl-avs">' + shown.map((n) => {
+        const stf = (state.staff || []).find((s) => aliases(s).indexOf(n) !== -1);
+        return avatarHtml(n, stf && stf.username, "sm");
+      }).join("") + (extra > 0 ? '<span class="dl-av sm more">+' + extra + "</span>" : "") + "</div>" +
+      '<div class="dl-head-copy"><b>' + (st.shift === "night" ? "Night" : "Day") + " team · Week " + escapeHtml(String(w.week)) + "</b>" +
+      "<span>" + members.length + " member" + (members.length === 1 ? "" : "s") +
+      (online.length ? " · " + online.length + " online" : "") + "</span>" +
+      "</div>" + weekSelectHtml(w, true) + shiftSwitchHtml(st) + "</div>";
+  }
+  function sundayReportHtml(w, shift, notes) {
     const team = shift === "night" ? w.night : w.day;
-    const weekOpts = state.weeks.map((x) => '<option value="' + escapeHtml(x.id) + '"' + (x.id === w.id ? " selected" : "") + ">" + escapeHtml(shortWeekLabel(x)) + "</option>").join("");
-    const teamChips = '<div class="people">' + orderTeam(team).map((n) => '<span class="person' + (n === orderTeam(team)[0] ? " head" : "") + '">' + escapeHtml(n) + "</span>").join("") + "</div>";
-    const locked = !canNotes && !canChat ? '<div class="card"><p>This log is only for the ' + (shift || "selected") + " team this week, and notes also go to the Headteacher.</p><p class=\"muted\">You are not on this shift.</p></div>" : "";
-    const chatBox = !canChat ? '<p class="hint">Chat is only for this ' + shift + " team. The developer can open both rooms.</p>" :
-      '<div class="chat-log" id="chat-log"></div><form class="chat-form" id="chat-form"><input name="body" maxlength="500" placeholder="Message the ' + shift + ' team only" autocomplete="off"><button class="btn" type="submit">Send</button></form>';
-    const noteBox = !canNotes ? "" :
-      '<form class="card log-card" id="note-form"><h3>Daily record</h3><p class="hint">Write what happened today while it is still clear. Sunday compile uses these lines.</p><label class="field"><span>Date</span><input type="date" name="date" value="' + todayISO() + '" min="' + escapeHtml(w.start) + '" max="' + escapeHtml(w.end) + '"></label><label class="field"><span>What happened</span><textarea name="body" class="scan-box" required maxlength="4000" placeholder="Visitors, incidents, sick students, lights, gates…"></textarea></label><button class="btn" type="submit">Save today’s record</button><p class="ok" id="note-ok"></p></form>' +
-      '<div class="card log-card"><h3>This week’s notes</h3><div id="notes-log"></div><div class="btn-row" style="margin-top:10px"><button class="btn gold" id="compile-report" type="button">Compile Sunday report</button><button class="btn" id="share-report" type="button">Share</button><button class="btn ghost" id="pdf-report" type="button">Save PDF</button></div></div>';
-    return '<div class="log-page" id="sec-chat"><header class="log-head"><h2 class="serif log-title">Duty log</h2><p class="log-week">' + escapeHtml(longWeekLabel(w)) + '</p></header>' +
-      (canChat ? '<div class="push-card" id="push-card" hidden><div><strong>Get alerts for new messages</strong><span>Your phone tells you when your team chat has a new message, even when Duty Desk is closed.</span></div><button class="btn small" id="push-on" type="button">Turn on</button></div>' : "") +
-      '<div class="rules-box"><div>Day chat stays with day</div><div>Night chat stays with night</div><div>Notes: this team + Headteacher</div></div>' +
-      '<label class="field week-field"><span class="sr-only">Week</span><select id="desk-week">' + weekOpts + "</select></label>" +
-      '<div class="shift-pair">' +
-      (showDay ? '<button type="button" class="btn shift-btn' + (shift === "day" ? "" : " ghost") + '" id="shift-day">Day</button>' : "") +
-      (showNight ? '<button type="button" class="btn shift-btn' + (shift === "night" ? "" : " ghost") + '" id="shift-night">Night</button>' : "") +
-      "</div>" +
-      (locked || (
-        '<div class="log-stack"><div class="card log-card"><h3>' + (shift === "night" ? "Night" : "Day") + " team chat</h3>" + teamChips + chatBox + "</div><div id=\"sec-notes\">" + noteBox + "</div></div>"
-      )) + "</div>";
+    const members = orderTeam(team);
+    const groups = {};
+    NOTE_CATS.forEach((c) => { groups[c] = []; });
+    (notes || []).slice().sort((a, b) => String(a.note_date).localeCompare(String(b.note_date)) || String(a.created_at).localeCompare(String(b.created_at))).forEach((n) => {
+      const parsed = parseNoteBody(n.body);
+      groups[parsed.cat].push({ n: n, text: parsed.text });
+    });
+    const sections = NOTE_CATS.filter((c) => groups[c].length).map((c) => {
+      const style = CAT_STYLE[c];
+      const rows = groups[c].map((hit) => {
+        const when = parseISO(hit.n.note_date).toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short" });
+        return '<div class="dl-ent"><span class="bl">•</span><p>' + formatChatHtml(hit.text) +
+          (hit.n.attachment_name ? '<span class="who">' + escapeHtml(hit.n.attachment_name) + "</span>" : "") +
+          '<span class="who">' + escapeHtml(when) + " · " + escapeHtml(fmtTime(hit.n.created_at)) + " · " + escapeHtml(hit.n.author_name) + "</span></p></div>";
+      }).join("");
+      return '<section class="dl-sec"><h4><i style="background:' + style.dot + '"></i>' + escapeHtml(c) + "<em>" + groups[c].length + (groups[c].length === 1 ? " entry" : " entries") + "</em></h4>" + rows + "</section>";
+    }).join("");
+    return '<article class="dl-report" id="sunday-report">' +
+      '<header class="dl-rh"><div class="k">' + escapeHtml(SCHOOL.fullName.toUpperCase()) + "</div><h2>Sunday Duty Report</h2>" +
+      '<div class="sub">Week ' + escapeHtml(String(w.week)) + " · " + escapeHtml(activeTerm().label) + "</div></header>" +
+      '<dl class="dl-meta"><dt>Team</dt><dd>' + (shift === "night" ? "Night" : "Day") + " team · " + members.length + " member" + (members.length === 1 ? "" : "s") + "</dd>" +
+      "<dt>Duty head</dt><dd>" + escapeHtml(members[0] || "—") + "</dd>" +
+      "<dt>Compiled by</dt><dd>" + escapeHtml(user.name) + " · " + escapeHtml(fmtLong(todayISO())) + "</dd></dl>" +
+      (sections || '<p class="hint" style="padding:12px 16px">No notes for this week yet.</p>') +
+      '<div class="dl-acts no-print"><button type="button" class="a1" id="print-report">Print</button><button type="button" class="a2" id="share-report">Share</button></div>' +
+      "</article>";
+  }
+  function logView() {
+    const w = deskWeek();
+    if (!w) {
+      return '<div class="hero"><span class="motto">DUTY LOG</span><h2>No published week</h2><p>Publish a rota first, then this page can hold the week chat and daily notes.</p></div>';
+    }
+    window._deskWeekId = w.id;
+    const st = logShiftState(w);
+    const tab = logTab();
+    const locked = !st.canNotes && !st.canChat ? '<div class="card"><p>This log is only for the ' + (st.shift || "selected") + " team this week, and notes also go to the Headteacher.</p><p class=\"muted\">You are not on this shift.</p></div>" : "";
+    const attachOk = window._deskAttachReady === true && window._deskBucketReady === true;
+    const chatPane = !st.canChat
+      ? '<p class="hint">Chat is only for this ' + escapeHtml(st.shift) + " team. The developer can open both rooms.</p>"
+      : teamHeadHtml(w, st) +
+        '<div class="dl-msgs" id="chat-log"></div>' +
+        '<button type="button" class="dl-jump" id="chat-jump" hidden>New messages</button>' +
+        '<form class="dl-comp" id="chat-form">' +
+          '<div class="dl-comp-box">' +
+            '<textarea name="body" id="chat-body" maxlength="500" rows="1" placeholder="Message the ' + (st.shift === "night" ? "Night" : "Day") + ' team" autocomplete="off"></textarea>' +
+            (attachOk ? '<label class="dl-clip" title="Attach a photo or PDF"><input type="file" id="chat-file" accept="image/jpeg,image/png,image/webp,image/gif,application/pdf" hidden><span aria-hidden="true">📎</span></label>' : "") +
+            '<button class="dl-send" id="chat-send" type="submit" disabled aria-label="Send"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M3 20.5V14l12-2l-12-2V3.5L22 12z"/></svg></button>' +
+          "</div>" +
+          '<p class="dl-attach-name" id="chat-attach-name" hidden></p>' +
+        "</form>";
+    const noteFormOpen = !!window._noteFormOpen;
+    const notesPane = !st.canNotes ? "" :
+      '<div class="dl-nhead"><div><h2>Duty notes</h2><p>' + (st.shift === "night" ? "Night" : "Day") + " team · visible to this team and the Headteacher</p></div>" +
+      '<div class="dl-nhead-side">' + weekSelectHtml(w) + shiftSwitchHtml(st) + "</div></div>" +
+      (noteFormOpen
+        ? '<form class="dl-form" id="note-form"><h3>Add note</h3>' +
+          '<div class="dl-chips" id="note-cats">' + NOTE_CATS.map((c, i) => '<button type="button" class="dl-chip' + ((window._noteCat || "Visitors") === c ? " on" : "") + '" data-cat="' + escapeHtml(c) + '">' + escapeHtml(c) + "</button>").join("") + "</div>" +
+          '<textarea name="body" maxlength="3900" placeholder="Write what happened…" required></textarea>' +
+          (attachOk ? '<label class="dl-note-file">Attach photo or PDF<input type="file" id="note-file" accept="image/jpeg,image/png,image/webp,image/gif,application/pdf"></label>' : "") +
+          '<div class="dl-frow"><label class="d"><input type="date" name="date" value="' + todayISO() + '" min="' + escapeHtml(w.start) + '" max="' + escapeHtml(w.end) + '"> ' + escapeHtml(dayChipLabel(todayISO())) + "</label>" +
+          '<button class="save" type="submit">Save note</button></div><p class="ok" id="note-ok"></p></form>'
+        : "") +
+      '<div id="notes-log"></div>' +
+      '<div class="dl-compile no-print"><button class="btn gold" id="compile-report" type="button">Compile Sunday report</button></div>' +
+      (window._reportOpen ? sundayReportHtml(w, st.shift, window._deskNotes || []) : "") +
+      (!noteFormOpen ? '<button type="button" class="dl-fab" id="add-note-fab"><span>+</span>Add note</button>' : "");
+    return '<div class="log-page' + (tab === "chat" ? " is-chat" : " is-notes") + '" id="' + (tab === "notes" ? "sec-notes" : "sec-chat") + '">' +
+      (st.canChat && tab === "chat" ? '<div class="push-card" id="push-card" hidden><div><strong>Get alerts for new messages</strong><span>Your phone tells you when your team chat has a new message, even when Duty Desk is closed.</span></div><button class="btn small" id="push-on" type="button">Turn on</button></div>' : "") +
+      (locked || (tab === "chat" ? chatPane : notesPane)) +
+      '<div class="dl-lightbox" id="attach-view" hidden><button type="button" class="dl-lightbox-x" id="attach-close" aria-label="Close">×</button><img alt="" id="attach-full"></div>' +
+      '<div class="dl-seen-pop" id="seen-pop" hidden></div>' +
+      "</div>";
   }
   function datesInWeek(w) {
     const out = [];
@@ -1227,7 +1410,10 @@
       lines.push(fmtLong(iso).toUpperCase());
       const hits = (notes || []).filter((n) => n.note_date === iso).sort((a, b) => String(a.created_at).localeCompare(String(b.created_at)));
       if (!hits.length) lines.push("No record entered.");
-      hits.forEach((n) => lines.push("- " + n.author_name + ": " + n.body));
+      hits.forEach((n) => {
+        const parsed = parseNoteBody(n.body);
+        lines.push("- " + n.author_name + ": " + parsed.text + (n.attachment_name ? " [" + n.attachment_name + "]" : ""));
+      });
       lines.push("");
     });
     lines.push("Compiled from Duty Desk daily records so the Sunday book is not written from memory.");
@@ -1329,10 +1515,13 @@
     const upcoming = nextDuty(dutiesFor(user));
     const first = user && user.name ? user.name.split(" ")[0] : "Staff";
     const slides = [];
+    const logWeek = route() === "/log" ? deskWeek() : null;
     slides.push({
       kicker: "Today",
       title: fmtLong(todayISO()),
-      text: now ? ("On campus week " + now.week + " · " + now.label) : (activeTerm().label + " · no live duty week today")
+      text: route() === "/log"
+        ? (activeTerm().label + " · Duty log" + (logWeek ? " · Week " + logWeek.week : ""))
+        : (now ? ("On campus week " + now.week + " · " + now.label) : (activeTerm().label + " · no live duty week today"))
     });
     if (upcoming) {
       slides.push({
@@ -1423,7 +1612,7 @@
     const pills = pagePills();
     const slides = heroSlides();
     const first = user && user.name ? user.name.split(" ")[0] : "Staff";
-    return '<div class="app-shell desk-app' + (route() === "/log" ? " app-log" : "") + '">' +
+    return '<div class="app-shell desk-app' + (route() === "/log" ? " app-log" + (logTab() === "notes" ? " log-notes" : " log-chat") : "") + '">' +
       '<header class="desk-top"><img class="desk-avatar" src="badge.jpg" alt="">' +
       '<div class="desk-hello"><strong>Hello, ' + escapeHtml(first) + '</strong><span>' + escapeHtml(roleLabel(user)) + " · " + escapeHtml(TERM_NAMES[t.term] || "") + "</span></div>" +
       '<button type="button" class="desk-icon-btn term-chip-mini" id="term-open" aria-label="Change term">' + escapeHtml(String(t.year).slice(2)) + "</button>" +
@@ -1453,7 +1642,10 @@
         '<p class="menu-motto">' + escapeHtml(SCHOOL.motto) + "</p>" +
         "</aside>" : "") +
       '<div class="desk-sheet"><div class="desk-scroll" id="desk-scroll">' +
-      '<div class="pill-row" id="pill-row">' + pills.map((p, i) => '<button type="button" class="pill' + (p.hint ? " pill-help" : "") + (i === 0 ? " active" : "") + '" data-sec="' + p.id + '">' + (p.icon ? '<span class="pill-icon">' + p.icon + "</span>" : "") + '<span class="pill-copy"><span class="pill-label">' + escapeHtml(p.label) + "</span>" + (p.hint ? '<span class="pill-hint">' + escapeHtml(p.hint) + "</span>" : "") + "</span></button>").join("") + "</div>" +
+      '<div class="pill-row" id="pill-row">' + pills.map((p, i) => {
+        const on = route() === "/log" ? ((logTab() === "notes" ? "sec-notes" : "sec-chat") === p.id) : i === 0;
+        return '<button type="button" class="pill' + (p.hint ? " pill-help" : "") + (on ? " active" : "") + '" data-sec="' + p.id + '">' + (p.icon ? '<span class="pill-icon">' + p.icon + "</span>" : "") + '<span class="pill-copy"><span class="pill-label">' + escapeHtml(p.label) + "</span>" + (p.hint ? '<span class="pill-hint">' + escapeHtml(p.hint) + "</span>" : "") + "</span></button>";
+      }).join("") + "</div>" +
       '<main class="page">' + (window._cloudMsg ? '<div class="cloud-banner' + (window._cloudKind === "warn" ? " warn" : "") + '" role="status">' + escapeHtml(window._cloudMsg) + (isEditor(user) && window._cloudEmpty ? '<div class="btn-row"><button class="btn" type="button" id="publish-rota">Publish this rota</button></div>' : "") + "</div>" : "") + inner + "</main>" +
       "</div></div>" +
       '<nav class="tabbar">' +
@@ -1806,48 +1998,372 @@
       clearInterval(window._deskPoll);
       window._deskPoll = null;
     }
-    const deskWeekSel = document.getElementById("desk-week");
-    if (deskWeekSel) {
-      deskWeekSel.onchange = () => {
-        window._deskWeekId = deskWeekSel.value;
-        render();
-      };
+    if (route() === "/log") {
+      const deskWeekSel = document.getElementById("desk-week");
+      if (deskWeekSel) {
+        deskWeekSel.onchange = () => {
+          window._deskWeekId = deskWeekSel.value;
+          window._reportOpen = false;
+          render();
+        };
+      }
       const dayBtn = document.getElementById("shift-day");
       const nightBtn = document.getElementById("shift-night");
-      if (dayBtn) dayBtn.onclick = () => { window._deskShift = "day"; render(); };
-      if (nightBtn) nightBtn.onclick = () => { window._deskShift = "night"; render(); };
+      if (dayBtn) dayBtn.onclick = () => { window._deskShift = "day"; window._reportOpen = false; render(); };
+      if (nightBtn) nightBtn.onclick = () => { window._deskShift = "night"; window._reportOpen = false; render(); };
 
+      function nearBottom(el) {
+        if (!el) return true;
+        return el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+      }
+      function paintJump() {
+        const chatEl = document.getElementById("chat-log");
+        const jump = document.getElementById("chat-jump");
+        if (!jump) return;
+        jump.hidden = !chatEl || nearBottom(chatEl) || !window._deskHasNew;
+      }
+      async function fillSignedImages(rootEl) {
+        const sb = sbClient();
+        if (!sb || !rootEl) return;
+        const imgs = rootEl.querySelectorAll("img[data-signed]");
+        for (let i = 0; i < imgs.length; i++) {
+          const img = imgs[i];
+          const path = img.getAttribute("data-signed");
+          if (!path) continue;
+          window._signedUrls = window._signedUrls || {};
+          if (!window._signedUrls[path]) {
+            const signed = await sb.storage.from(ATTACH_BUCKET).createSignedUrl(path, 3600);
+            if (signed && signed.data && signed.data.signedUrl) window._signedUrls[path] = signed.data.signedUrl;
+          }
+          if (window._signedUrls[path]) img.src = window._signedUrls[path];
+        }
+      }
+      function seenPeople(msg) {
+        const reads = window._deskReads || [];
+        const stamp = msg && msg.created_at ? new Date(msg.created_at).getTime() : 0;
+        return reads.filter((r) => r.user_id !== user.authId && new Date(r.last_read_at).getTime() >= stamp).map((r) => {
+          const named = (window._deskReadNames || {})[r.user_id];
+          return named || "Staff";
+        });
+      }
+      function renderChat(chats) {
+        const chatEl = document.getElementById("chat-log");
+        if (!chatEl) return;
+        const w = deskWeek();
+        const shift = window._deskShift || "day";
+        const team = shift === "night" ? (w && w.night) : (w && w.day);
+        const stick = nearBottom(chatEl) || window._chatStick !== false;
+        const pending = window._pendingChat || [];
+        const rows = (chats || []).concat(pending);
+        if (!rows.length) {
+          chatEl.innerHTML = '<p class="hint">No messages yet</p>';
+          return;
+        }
+        let html = "";
+        let lastDay = "";
+        let i = 0;
+        const mineLatest = rows.filter((m) => m.author_username === user.username && !m._pending && !m._failed).slice(-1)[0];
+        while (i < rows.length) {
+          const first = rows[i];
+          const day = kampalaDate(first.created_at);
+          if (day !== lastDay) {
+            html += '<div class="dl-day"><span>' + escapeHtml(dayChipLabel(day)) + "</span></div>";
+            lastDay = day;
+          }
+          const mine = first.author_username === user.username;
+          const group = [first];
+          let j = i + 1;
+          while (j < rows.length && rows[j].author_username === first.author_username && kampalaDate(rows[j].created_at) === day && !rows[j]._pending && !first._pending) {
+            group.push(rows[j]);
+            j++;
+          }
+          const tag = mine ? "" : roleTagFor(first.author_name, first.author_username, team);
+          html += '<div class="dl-grp' + (mine ? " me" : " them") + '">' +
+            (mine ? "" : avatarHtml(first.author_name, first.author_username)) +
+            '<div class="dl-col">' +
+            (mine ? "" : '<div class="dl-nm">' + escapeHtml(first.author_name) + (tag ? " <small>" + escapeHtml(tag) + "</small>" : "") + "</div>") +
+            group.map((m, idx) => {
+              const mid = group.length > 1 && idx > 0 && idx < group.length - 1 ? " mid" : (group.length > 1 && idx > 0 ? " mid" : "");
+              const body = m.body ? '<div class="dl-b' + mid + '">' + formatChatHtml(m.body) + "</div>" : "";
+              return body + attachChipHtml(m);
+            }).join("") +
+            '<div class="dl-st">' + escapeHtml(fmtTime(group[group.length - 1].created_at)) +
+            (first._pending ? " · Sending" : "") +
+            (first._failed ? ' · <button type="button" class="dl-retry" data-retry="' + escapeHtml(first._localId) + '">Retry</button>' : "") +
+            (mine && !first._pending && !first._failed ? (window._deskReadsReady && mineLatest && group[group.length - 1].id === mineLatest.id
+              ? (function () {
+                const who = seenPeople(mineLatest);
+                const seen = who.length > 0;
+                return ' <span class="dl-ticks' + (seen ? " seen" : "") + '">' + (seen ? "✓✓" : "✓") + "</span>" +
+                  (seen ? ' · <button type="button" class="dl-seen" id="seen-btn">' + (who.length === 1 ? "Seen" : "Seen by " + who.length) + "</button>" : "");
+              }())
+              : ' <span class="dl-ticks">✓</span>') : "") +
+            "</div></div>" +
+            (mine ? avatarHtml(first.author_name, first.author_username) : "") +
+            "</div>";
+          i = j;
+        }
+        chatEl.innerHTML = html;
+        fillSignedImages(chatEl).catch(function () {});
+        chatEl.querySelectorAll(".dl-retry").forEach((btn) => {
+          btn.onclick = () => retryPending(btn.dataset.retry);
+        });
+        chatEl.querySelectorAll(".dl-thumb").forEach((btn) => {
+          btn.onclick = () => openAttach(btn.dataset.path, true);
+        });
+        chatEl.querySelectorAll(".dl-file").forEach((btn) => {
+          btn.onclick = () => openAttach(btn.dataset.path, false);
+        });
+        const seenBtn = document.getElementById("seen-btn");
+        if (seenBtn && mineLatest) {
+          seenBtn.onclick = () => {
+            const pop = document.getElementById("seen-pop");
+            const who = seenPeople(mineLatest);
+            if (!pop) return;
+            pop.hidden = false;
+            pop.innerHTML = "<b>Seen by</b>" + who.map((n) => "<span>" + escapeHtml(n) + "</span>").join("") + '<button type="button" id="seen-close">Close</button>';
+            const close = document.getElementById("seen-close");
+            if (close) close.onclick = () => { pop.hidden = true; };
+          };
+        }
+        if (stick) {
+          chatEl.scrollTop = chatEl.scrollHeight;
+          window._deskHasNew = false;
+        } else {
+          window._deskHasNew = true;
+        }
+        paintJump();
+      }
+      function renderNotes(notes) {
+        const notesEl = document.getElementById("notes-log");
+        if (!notesEl) return;
+        const days = [];
+        (notes || []).forEach((n) => { if (days.indexOf(n.note_date) === -1) days.push(n.note_date); });
+        days.sort();
+        if (!days.length) {
+          notesEl.innerHTML = '<p class="hint">No notes this week yet. Tap Add note to write the first one.</p>';
+          return;
+        }
+        notesEl.innerHTML = days.map((iso) => {
+          const hits = (notes || []).filter((n) => n.note_date === iso);
+          return '<div class="dl-dayh"><b>' + escapeHtml(dayChipLabel(iso)) + "</b><span>" + hits.length + (hits.length === 1 ? " note" : " notes") + "</span></div>" +
+            '<div class="dl-tl">' + hits.map((n) => {
+              const parsed = parseNoteBody(n.body);
+              const style = CAT_STYLE[parsed.cat] || CAT_STYLE.General;
+              return '<article class="dl-note"><span class="dl-dot" style="background:' + style.dot + '"></span>' +
+                '<div class="dl-nc"><div class="dl-top"><span class="dl-tag" style="color:' + style.color + ";background:" + style.bg + '">' + escapeHtml(parsed.cat) + '</span><span class="dl-tm">' + escapeHtml(fmtTime(n.created_at)) + "</span></div>" +
+                "<p>" + formatChatHtml(parsed.text) + "</p>" + attachChipHtml(n) +
+                '<div class="dl-au">' + avatarHtml(n.author_name, n.author_username, "sm") + "<span>" + escapeHtml(n.author_name) + "</span></div></div></article>";
+            }).join("") + "</div>";
+        }).join("");
+        fillSignedImages(notesEl).catch(function () {});
+        notesEl.querySelectorAll(".dl-thumb").forEach((btn) => { btn.onclick = () => openAttach(btn.dataset.path, true); });
+        notesEl.querySelectorAll(".dl-file").forEach((btn) => { btn.onclick = () => openAttach(btn.dataset.path, false); });
+      }
+      async function probeDeskCaps(sb, chats, notes) {
+        if (window._deskCapsProbed) return;
+        window._deskCapsProbed = true;
+        let sample = (chats && chats[0]) || (notes && notes[0]) || null;
+        if (!sample) {
+          const anyChat = await sb.from("duty_chat").select("*").limit(1);
+          sample = (anyChat.data && anyChat.data[0]) || null;
+        }
+        if (!sample) {
+          const anyNote = await sb.from("duty_notes").select("*").limit(1);
+          sample = (anyNote.data && anyNote.data[0]) || null;
+        }
+        const colsReady = !!(sample && Object.prototype.hasOwnProperty.call(sample, "attachment_path"));
+        window._deskAttachReady = colsReady;
+        window._deskReadsReady = false;
+        window._deskBucketReady = false;
+        if (!colsReady) return;
+        const readProbe = await sb.from("duty_chat_reads").select("user_id").limit(1);
+        window._deskReadsReady = !readProbe.error;
+        try {
+          const buck = await sb.storage.from(ATTACH_BUCKET).list("", { limit: 1 });
+          window._deskBucketReady = !buck.error;
+        } catch (e) {
+          window._deskBucketReady = false;
+        }
+      }
+      async function markChatRead(sb, w, shift) {
+        if (!window._deskReadsReady || !sb || !w || !user.authId) return;
+        await sb.from("duty_chat_reads").upsert({
+          term_id: activeTerm().id,
+          week_id: w.id,
+          shift: shift,
+          user_id: user.authId,
+          last_read_at: new Date().toISOString()
+        }, { onConflict: "term_id,week_id,shift,user_id" });
+      }
       async function loadDesk() {
         const sb = sbClient();
         const w = deskWeek();
         const shift = window._deskShift || "day";
         const chatEl = document.getElementById("chat-log");
-        const notesEl = document.getElementById("notes-log");
         if (!sb || !w) {
           if (chatEl) chatEl.innerHTML = "<p class=\"hint\">Sign in to the school server to use chat.</p>";
           return;
         }
+        const attachBefore = window._deskAttachReady;
+        const bucketBefore = window._deskBucketReady;
         const termId = activeTerm().id;
-        const { data: chats } = await sb.from("duty_chat").select("*").eq("term_id", termId).eq("week_id", w.id).eq("shift", shift).order("created_at", { ascending: true });
-        const { data: notes } = await sb.from("duty_notes").select("*").eq("term_id", termId).eq("week_id", w.id).eq("shift", shift).order("note_date", { ascending: true }).order("created_at", { ascending: true });
-        window._deskNotes = notes || [];
-        if (chatEl) {
-          chatEl.innerHTML = (chats || []).length
-            ? chats.map((m) => '<div class="chat-line' + (m.author_username === user.username ? " mine" : "") + '"><div class="chat-meta"><b>' + escapeHtml(m.author_name) + "</b><time>" + escapeHtml(fmtClock(m.created_at)) + "</time></div><span>" + escapeHtml(m.body) + "</span></div>").join("")
-            : '<p class="hint">No messages yet</p>';
-          chatEl.scrollTop = chatEl.scrollHeight;
+        let chatsRes = await sb.from("duty_chat").select("*").eq("term_id", termId).eq("week_id", w.id).eq("shift", shift).order("created_at", { ascending: true });
+        let notesRes = await sb.from("duty_notes").select("*").eq("term_id", termId).eq("week_id", w.id).eq("shift", shift).order("note_date", { ascending: true }).order("created_at", { ascending: true });
+        window._deskChats = chatsRes.data || [];
+        window._deskNotes = notesRes.data || [];
+        await probeDeskCaps(sb, window._deskChats, window._deskNotes);
+        if (attachBefore !== window._deskAttachReady || bucketBefore !== window._deskBucketReady) {
+          render();
+          return;
         }
-        if (notesEl) {
-          const days = datesInWeek(w);
-          notesEl.innerHTML = days.map((iso) => {
-            const hits = (notes || []).filter((n) => n.note_date === iso);
-            const body = hits.length
-              ? hits.map((n) => "<p><b>" + escapeHtml(n.author_name) + "</b> — " + escapeHtml(n.body) + "</p>").join("")
-              : '<p class="hint">No record yet.</p>';
-            return "<div class=\"note-day\"><h4>" + escapeHtml(fmtLong(iso)) + "</h4>" + body + "</div>";
-          }).join("");
+        if (window._deskReadsReady) {
+          const reads = await sb.from("duty_chat_reads").select("user_id, last_read_at").eq("term_id", termId).eq("week_id", w.id).eq("shift", shift);
+          if (reads.error && missingSchema(reads.error)) window._deskReadsReady = false;
+          else {
+            window._deskReads = reads.data || [];
+            const ids = window._deskReads.map((r) => r.user_id).filter(Boolean);
+            window._deskReadNames = window._deskReadNames || {};
+            if (ids.length) {
+              const profs = await sb.from("staff_profiles").select("id, full_name").in("id", ids);
+              (profs.data || []).forEach((p) => { window._deskReadNames[p.id] = p.full_name; });
+            }
+          }
+          await markChatRead(sb, w, shift);
+        }
+        renderChat(window._deskChats);
+        renderNotes(window._deskNotes);
+        if (window._reportOpen) {
+          const host = document.getElementById("sunday-report");
+          if (host) host.outerHTML = sundayReportHtml(w, shift, window._deskNotes);
+          bindReportButtons();
         }
       }
+      async function openAttach(path, image) {
+        const sb = sbClient();
+        if (!sb || !path) return;
+        window._signedUrls = window._signedUrls || {};
+        if (!window._signedUrls[path]) {
+          const signed = await sb.storage.from(ATTACH_BUCKET).createSignedUrl(path, 3600);
+          if (signed && signed.data) window._signedUrls[path] = signed.data.signedUrl;
+        }
+        const url = window._signedUrls[path];
+        if (!url) return;
+        if (image) {
+          const box = document.getElementById("attach-view");
+          const img = document.getElementById("attach-full");
+          if (box && img) { img.src = url; box.hidden = false; }
+        } else {
+          window.open(url, "_blank", "noopener");
+        }
+      }
+      function compressImage(file) {
+        return new Promise((resolve) => {
+          if (!file || !isImageType(file.type) || file.type === "image/gif" || file.size < 350000) {
+            resolve(file);
+            return;
+          }
+          const img = new Image();
+          const url = URL.createObjectURL(file);
+          img.onload = () => {
+            const max = 1600;
+            let w = img.width, h = img.height;
+            if (w > max || h > max) {
+              const s = Math.min(max / w, max / h);
+              w = Math.round(w * s); h = Math.round(h * s);
+            }
+            const canvas = document.createElement("canvas");
+            canvas.width = w; canvas.height = h;
+            canvas.getContext("2d").drawImage(img, 0, 0, w, h);
+            canvas.toBlob((blob) => {
+              URL.revokeObjectURL(url);
+              if (!blob) { resolve(file); return; }
+              resolve(new File([blob], (file.name || "photo").replace(/\.[^.]+$/, "") + ".jpg", { type: "image/jpeg" }));
+            }, "image/jpeg", 0.82);
+          };
+          img.onerror = () => { URL.revokeObjectURL(url); resolve(file); };
+          img.src = url;
+        });
+      }
+      async function prepareAttach(file) {
+        if (!file) return null;
+        const type = String(file.type || "").toLowerCase();
+        if (!ATTACH_MIME[type]) throw new Error("Use a photo (JPEG, PNG, WebP, GIF) or a PDF.");
+        let ready = file;
+        if (isImageType(type)) ready = await compressImage(file);
+        if (ready.size > ATTACH_MAX) throw new Error("Keep attachments to 10 MB or smaller.");
+        return ready;
+      }
+      async function uploadAttach(sb, w, shift, file) {
+        const ext = ATTACH_MIME[file.type] || "bin";
+        const path = activeTerm().id + "/" + w.id + "/" + shift + "/" + newUuid() + "." + ext;
+        const up = await sb.storage.from(ATTACH_BUCKET).upload(path, file, { contentType: file.type, upsert: false });
+        if (up.error) throw new Error("Could not upload the attachment.");
+        return { attachment_path: path, attachment_name: file.name || ("file." + ext), attachment_type: file.type, attachment_size: file.size };
+      }
+      async function sendChat(body, file, localId) {
+        const sb = sbClient();
+        const w = deskWeek();
+        const shift = window._deskShift || "day";
+        if (!sb || !w || !canOpenChat(w, shift, user)) return;
+        const pending = {
+          _localId: localId || newUuid(),
+          _pending: true,
+          author_username: user.username,
+          author_name: user.name,
+          body: body,
+          created_at: new Date().toISOString()
+        };
+        window._pendingChat = (window._pendingChat || []).filter((m) => m._localId !== pending._localId).concat([pending]);
+        window._chatStick = true;
+        renderChat(window._deskChats || []);
+        try {
+          let attach = null;
+          if (file) {
+            const ready = await prepareAttach(file);
+            attach = await uploadAttach(sb, w, shift, ready);
+            pending.attachment_path = attach.attachment_path;
+            pending.attachment_name = attach.attachment_name;
+            pending.attachment_type = attach.attachment_type;
+          }
+          const row = { term_id: activeTerm().id, week_id: w.id, shift: shift, body: body || "" };
+          if (attach && window._deskAttachReady !== false) Object.assign(row, attach);
+          const ins = await sb.from("duty_chat").insert(row).select("id").single();
+          if (ins.error) throw ins.error;
+          window._pendingChat = (window._pendingChat || []).filter((m) => m._localId !== pending._localId);
+          await loadDesk();
+          if (ins.data && ins.data.id) {
+            Promise.resolve(sb.functions.invoke(SERVER_FUNCTION, { body: { message_id: ins.data.id } })).catch(function () {});
+          }
+        } catch (err) {
+          pending._pending = false;
+          pending._failed = true;
+          pending._file = file || null;
+          renderChat(window._deskChats || []);
+        }
+      }
+      function retryPending(id) {
+        const hit = (window._pendingChat || []).find((m) => m._localId === id);
+        if (!hit) return;
+        sendChat(hit.body, hit._file, hit._localId);
+      }
+      function growChatBox() {
+        const box = document.getElementById("chat-body");
+        const send = document.getElementById("chat-send");
+        if (!box) return;
+        box.style.height = "auto";
+        box.style.height = Math.min(120, box.scrollHeight) + "px";
+        const hasFile = !!(window._chatFile);
+        if (send) send.disabled = !String(box.value || "").trim() && !hasFile;
+      }
+      function liftComposer() {
+        const page = document.querySelector(".log-page.is-chat");
+        if (!page || !window.visualViewport) return;
+        const vv = window.visualViewport;
+        const gap = Math.max(0, window.innerHeight - vv.height - vv.offsetTop);
+        page.style.paddingBottom = gap ? gap + "px" : "";
+      }
+
       loadDesk().catch(function () {});
       window._deskPoll = setInterval(function () {
         if (route() !== "/log") {
@@ -1862,44 +2378,105 @@
       if (sbLive && liveWeek) {
         try {
           if (window._deskChannel) sbLive.removeChannel(window._deskChannel);
+          if (window._deskPresence) sbLive.removeChannel(window._deskPresence);
           const shiftLive = window._deskShift || "day";
           window._deskChannel = sbLive.channel("desk-" + activeTerm().id + "-" + liveWeek.id + "-" + shiftLive)
             .on("postgres_changes", { event: "INSERT", schema: "public", table: "duty_chat" }, function () { loadDesk(); })
             .on("postgres_changes", { event: "INSERT", schema: "public", table: "duty_notes" }, function () { loadDesk(); })
+            .on("postgres_changes", { event: "*", schema: "public", table: "duty_chat_reads" }, function () { loadDesk(); })
             .subscribe();
+          window._deskPresence = sbLive.channel("duty-presence-" + activeTerm().id + "-" + liveWeek.id + "-" + shiftLive, { config: { presence: { key: user.authId || user.username } } });
+          window._deskPresence.on("presence", { event: "sync" }, function () {
+            const stateP = window._deskPresence.presenceState() || {};
+            const online = [];
+            Object.keys(stateP).forEach((k) => {
+              const row = (stateP[k] && stateP[k][0]) || {};
+              online.push({ username: row.username || k, name: row.name || row.username || "Staff" });
+            });
+            window._deskOnline = online;
+            const head = document.querySelector(".dl-head-copy span");
+            const wNow = deskWeek();
+            const stNow = wNow ? logShiftState(wNow) : null;
+            if (head && stNow) {
+              const n = orderTeam(stNow.team).length;
+              head.textContent = n + " member" + (n === 1 ? "" : "s") + (online.length ? " · " + online.length + " online" : "");
+            }
+            const avs = document.querySelector(".dl-avs");
+            if (avs && online.length) {
+              avs.innerHTML = online.slice(0, 3).map((p) => avatarHtml(p.name, p.username, "sm")).join("") +
+                (online.length > 3 ? '<span class="dl-av sm more">+' + (online.length - 3) + "</span>" : "");
+            }
+          }).subscribe(async (status) => {
+            if (status === "SUBSCRIBED") {
+              try { await window._deskPresence.track({ username: user.username, name: user.name, online_at: new Date().toISOString() }); } catch (e) {}
+            }
+          });
         } catch (e) {}
       }
 
       const chatForm = document.getElementById("chat-form");
+      const chatBody = document.getElementById("chat-body");
+      const chatFile = document.getElementById("chat-file");
+      if (chatBody) {
+        chatBody.addEventListener("input", growChatBox);
+        growChatBox();
+      }
+      if (chatFile) {
+        chatFile.onchange = () => {
+          window._chatFile = chatFile.files && chatFile.files[0] ? chatFile.files[0] : null;
+          const label = document.getElementById("chat-attach-name");
+          if (label) {
+            label.hidden = !window._chatFile;
+            label.textContent = window._chatFile ? window._chatFile.name : "";
+          }
+          growChatBox();
+        };
+      }
       if (chatForm) chatForm.onsubmit = async (e) => {
         e.preventDefault();
-        const sb = sbClient();
-        const w = deskWeek();
-        const shift = window._deskShift || "day";
-        if (!sb || !w || !canOpenChat(w, shift, user)) return;
-        const body = String(new FormData(chatForm).get("body") || "").trim();
-        if (!body) return;
+        const body = String((chatBody && chatBody.value) || "").trim();
+        const file = window._chatFile || null;
+        if (!body && !file) return;
         if (body.length > 500) {
           alert("Keep the message to 500 characters or fewer.");
           return;
         }
-        const ins = await sb.from("duty_chat").insert({
-          term_id: activeTerm().id,
-          week_id: w.id,
-          shift: shift,
-          body: body
-        }).select("id").single();
-        if (ins.error) {
-          alert("Could not send the message. Check your connection and try again.");
-          return;
-        }
-        chatForm.reset();
-        loadDesk().catch(function () {});
-        if (ins.data && ins.data.id) {
-          Promise.resolve(sb.functions.invoke(SERVER_FUNCTION, { body: { message_id: ins.data.id } })).catch(function () {});
-        }
+        if (chatBody) chatBody.value = "";
+        window._chatFile = null;
+        if (chatFile) chatFile.value = "";
+        const label = document.getElementById("chat-attach-name");
+        if (label) { label.hidden = true; label.textContent = ""; }
+        growChatBox();
+        await sendChat(body, file);
       };
+      const chatLog = document.getElementById("chat-log");
+      if (chatLog) chatLog.addEventListener("scroll", () => {
+        window._chatStick = nearBottom(chatLog);
+        if (window._chatStick) window._deskHasNew = false;
+        paintJump();
+      }, { passive: true });
+      const jump = document.getElementById("chat-jump");
+      if (jump) jump.onclick = () => {
+        const el = document.getElementById("chat-log");
+        if (el) el.scrollTop = el.scrollHeight;
+        window._deskHasNew = false;
+        window._chatStick = true;
+        paintJump();
+      };
+      if (window.visualViewport) {
+        window.visualViewport.addEventListener("resize", liftComposer);
+        window.visualViewport.addEventListener("scroll", liftComposer);
+        liftComposer();
+      }
 
+      const addFab = document.getElementById("add-note-fab");
+      if (addFab) addFab.onclick = () => { window._noteFormOpen = true; window._noteCat = window._noteCat || "Visitors"; render(); };
+      document.querySelectorAll("#note-cats .dl-chip").forEach((btn) => {
+        btn.onclick = () => {
+          window._noteCat = btn.dataset.cat;
+          document.querySelectorAll("#note-cats .dl-chip").forEach((b) => b.classList.toggle("on", b === btn));
+        };
+      });
       const noteForm = document.getElementById("note-form");
       if (noteForm) noteForm.onsubmit = async (e) => {
         e.preventDefault();
@@ -1909,25 +2486,33 @@
         const can = onTeam(shift === "night" ? w.night : w.day, user) || isHeadTeacher();
         if (!sb || !w || !can) return;
         const fd = new FormData(noteForm);
-        const body = String(fd.get("body") || "").trim();
+        const text = String(fd.get("body") || "").trim();
         const date = String(fd.get("date") || todayISO());
-        if (!body) return;
+        if (!text) return;
+        const body = packNoteBody(window._noteCat || "General", text);
         if (body.length > 4000) {
           alert("Keep the daily record to 4000 characters or fewer.");
           return;
         }
-        const { error } = await sb.from("duty_notes").insert({
-          term_id: activeTerm().id,
-          week_id: w.id,
-          shift: shift,
-          note_date: date,
-          body: body
-        });
+        const row = { term_id: activeTerm().id, week_id: w.id, shift: shift, note_date: date, body: body };
+        const noteFile = document.getElementById("note-file");
+        try {
+          if (noteFile && noteFile.files && noteFile.files[0] && window._deskAttachReady !== false && window._deskBucketReady !== false) {
+            const ready = await prepareAttach(noteFile.files[0]);
+            Object.assign(row, await uploadAttach(sb, w, shift, ready));
+          }
+        } catch (err) {
+          const ok = document.getElementById("note-ok");
+          if (ok) ok.textContent = (err && err.message) || "Could not attach that file.";
+          return;
+        }
+        const { error } = await sb.from("duty_notes").insert(row);
         const ok = document.getElementById("note-ok");
         if (ok) ok.textContent = error ? "Could not save. Run the Duty log SQL in Supabase." : "Saved.";
         if (!error) {
-          noteForm.querySelector("textarea").value = "";
+          window._noteFormOpen = false;
           loadDesk().catch(function () {});
+          render();
         }
       };
 
@@ -1935,11 +2520,6 @@
         const w = deskWeek();
         const shift = window._deskShift || "day";
         return { w, shift, text: compileDutyReport(w, shift, window._deskNotes || []), name: "Duty-report-W" + w.week + "-" + shift + "-" + activeTerm().id + ".txt" };
-      }
-      function printReport(text) {
-        const html = "<html><head><title>Duty report</title><style>body{font-family:Georgia,serif;padding:24px;max-width:720px;margin:auto;line-height:1.45}pre{white-space:pre-wrap;font-family:Georgia,serif}</style></head><body><pre>" + escapeHtml(text) + "</pre><script>window.onload=function(){window.print()}<\/script></body></html>";
-        const win = window.open("", "_blank");
-        if (win) { win.document.write(html); win.document.close(); }
       }
       async function shareReport(text, name) {
         const file = new File([text], name, { type: "text/plain" });
@@ -1955,21 +2535,27 @@
         } catch (e) {}
         window.open("https://wa.me/?text=" + encodeURIComponent(text.slice(0, 1800)), "_blank");
       }
+      function bindReportButtons() {
+        const printBtn = document.getElementById("print-report");
+        if (printBtn) printBtn.onclick = () => { window.print(); };
+        const shareBtn = document.getElementById("share-report");
+        if (shareBtn) shareBtn.onclick = () => {
+          const pack = reportText();
+          shareReport(pack.text, pack.name);
+        };
+      }
       const compileBtn = document.getElementById("compile-report");
       if (compileBtn) compileBtn.onclick = () => {
         const pack = reportText();
         download(pack.name, pack.text, "text/plain;charset=utf-8");
-        printReport(pack.text);
+        window._reportOpen = true;
+        render();
       };
-      const shareBtn = document.getElementById("share-report");
-      if (shareBtn) shareBtn.onclick = () => {
-        const pack = reportText();
-        shareReport(pack.text, pack.name);
-      };
-      const pdfBtn = document.getElementById("pdf-report");
-      if (pdfBtn) pdfBtn.onclick = () => {
-        const pack = reportText();
-        printReport(pack.text);
+      bindReportButtons();
+      const closeAttach = document.getElementById("attach-close");
+      if (closeAttach) closeAttach.onclick = () => {
+        const box = document.getElementById("attach-view");
+        if (box) box.hidden = true;
       };
     }
     const fpMenu = document.getElementById("fp-menu");
@@ -2547,6 +3133,12 @@
     if (pills) {
       pills.querySelectorAll(".pill").forEach((btn) => {
         btn.onclick = () => {
+          if (route() === "/log") {
+            window._logTab = btn.dataset.sec === "sec-notes" ? "notes" : "chat";
+            window._deskScrollTop = 0;
+            render();
+            return;
+          }
           pills.querySelectorAll(".pill").forEach((p) => p.classList.remove("active"));
           btn.classList.add("active");
           const target = document.getElementById(btn.dataset.sec);
@@ -2581,6 +3173,12 @@
     window._termOpen = false;
     window._deskScrollTop = 0;
     window._newsFetch = false;
+    const sb = sbClient();
+    if (sb && window._deskPresence) {
+      try { window._deskPresence.untrack(); sb.removeChannel(window._deskPresence); } catch (e) {}
+      window._deskPresence = null;
+    }
+    window._deskOnline = [];
     render();
   });
   if ("serviceWorker" in navigator) {
