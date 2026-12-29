@@ -1,4 +1,4 @@
-const CACHE = "dutodesk-shell-v19";
+const CACHE = "dutodesk-shell-v20";
 const SHELL = [
   "/",
   "/index.html",
@@ -6,6 +6,8 @@ const SHELL = [
   "/app.js",
   "/data.js",
   "/supabase-config.js",
+  "/theme.js",
+  "/boot.js",
   "/badge.jpg",
   "/manifest.json"
 ];
