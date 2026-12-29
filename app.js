@@ -973,9 +973,8 @@
   }
   function canOpenChat(w, shift, u) {
     const who = u || user;
-    if (isDeveloper(who)) return true;
     if (!w) return false;
-    return onTeam(shift === "night" ? w.night : w.day, who);
+    return canAccessDutyRoom(w, shift, who);
   }
   function fmtClock(iso) {
     if (!iso) return "";
@@ -1002,13 +1001,34 @@
     const b = parseISO(w.end);
     return "Week " + w.week + " · " + a.toLocaleDateString("en-GB", { day: "numeric", month: "short" }) + " – " + b.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
   }
+  function weekIsPublished(w) {
+    const term = activeTerm();
+    if (!term || !w) return false;
+    const snap = window._cloudSnap && window._cloudSnap[term.id];
+    if (!snap || !Array.isArray(snap.weeks) || !snap.weeks.length) return false;
+    const cloudId = cloudWeekId(term.id, w.id);
+    return snap.weeks.indexOf(cloudId) !== -1 || snap.weeks.indexOf(w.id) !== -1;
+  }
+  function canAccessDutyRoom(w, shift, u) {
+    const who = u || user;
+    if (!who || !w || (shift !== "day" && shift !== "night")) return false;
+    if (isEditor(who)) return true;
+    if (!weekIsPublished(w)) return true;
+    return onTeam(shift === "night" ? w.night : w.day, who);
+  }
   function weekShiftsFor(w, u) {
     const who = u || user;
     const out = [];
     if (!w) return out;
-    if (onTeam(w.day, who)) out.push("day");
-    if (onTeam(w.night, who)) out.push("night");
+    if (canAccessDutyRoom(w, "day", who)) out.push("day");
+    if (canAccessDutyRoom(w, "night", who)) out.push("night");
     return out;
+  }
+  function deskWeeksOffered(u) {
+    const who = u || user;
+    const weeks = state.weeks || [];
+    if (isEditor(who)) return weeks;
+    return weeks.filter((w) => weekShiftsFor(w, who).length > 0);
   }
   function dutiesFor(u) {
     const names = aliases(u);
@@ -1025,6 +1045,49 @@
   }
   function escapeHtml(s) {
     return String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  }
+  const COMMON_PASSWORDS = {
+    password: 1, password1: 1, password12: 1, password123: 1, password1234: 1,
+    "12345678": 1, "123456789": 1, "1234567890": 1, "12345678910": 1,
+    plustwo: 1, plustwo1: 1, plustwo12: 1, plustwo123: 1, p2desk: 1, p2desk123: 1,
+    school: 1, school123: 1, teacher: 1, teacher1: 1, teacher12: 1, teacher123: 1,
+    bushenyi: 1, bushenyi1: 1, bushenyi12: 1, qwerty: 1, qwerty123: 1, qwertyuiop: 1,
+    letmein: 1, welcome: 1, welcome1: 1, admin123: 1, dutodesk: 1, dutydesk: 1,
+    iloveyou: 1, abc12345: 1, "11111111": 1, "00000000": 1
+  };
+  function passwordStrengthError(password, username) {
+    const v = String(password || "");
+    const u = String(username || "").toLowerCase();
+    if (v.length < 10) return "Use at least 10 characters.";
+    if (v.length > 72) return "Keep the password to 72 characters or fewer.";
+    if (u && v.toLowerCase().indexOf(u) !== -1) return "Do not put the username in the password.";
+    if (COMMON_PASSWORDS[v.toLowerCase()]) return "That password is too common. Choose a different one.";
+    return "";
+  }
+  async function sha1Hex(text) {
+    const digest = await crypto.subtle.digest("SHA-1", new TextEncoder().encode(String(text || "")));
+    return Array.from(new Uint8Array(digest)).map((b) => b.toString(16).padStart(2, "0")).join("").toUpperCase();
+  }
+  async function passwordBreachError(password) {
+    try {
+      const hash = await sha1Hex(password);
+      const prefix = hash.slice(0, 5);
+      const suffix = hash.slice(5);
+      const res = await fetch("https://api.pwnedpasswords.com/range/" + prefix, {
+        headers: { "Add-Padding": "true" }
+      });
+      if (!res.ok) return "";
+      const body = await res.text();
+      const hit = body.split(/\r?\n/).some((line) => String(line).split(":")[0].trim().toUpperCase() === suffix);
+      return hit ? "This password has appeared in a data breach. Choose a different password." : "";
+    } catch (e) {
+      return "";
+    }
+  }
+  async function newPasswordError(password, username) {
+    const local = passwordStrengthError(password, username);
+    if (local) return local;
+    return passwordBreachError(password);
   }
   function safeBlobUrl(url) {
     const s = String(url || "");
@@ -1160,7 +1223,12 @@
 
   function deskWeek() {
     const id = window._deskWeekId;
-    return state.weeks.find((w) => w.id === id) || currentWeek() || state.weeks[0] || null;
+    const chosen = state.weeks.find((w) => w.id === id);
+    if (chosen) return chosen;
+    const offered = deskWeeksOffered(user);
+    const current = currentWeek();
+    if (current && offered.some((w) => w.id === current.id)) return current;
+    return offered[0] || current || state.weeks[0] || null;
   }
   const NOTE_CATS = ["Visitors", "Incidents", "Sick students", "General"];
   const ATTACH_BUCKET = "duty-attachments";
@@ -1347,21 +1415,23 @@
   }
   function logShiftState(w) {
     const myShifts = weekShiftsFor(w, user);
-    const canNotesDay = onTeam(w.day, user) || isHeadTeacher();
-    const canNotesNight = onTeam(w.night, user) || isHeadTeacher();
-    const showDay = canNotesDay || isDeveloper();
-    const showNight = canNotesNight || isDeveloper();
-    const defaultShift = myShifts[0] || (isHeadTeacher() || isDeveloper() ? "day" : "");
+    const canNotesDay = canAccessDutyRoom(w, "day", user);
+    const canNotesNight = canAccessDutyRoom(w, "night", user);
+    const showDay = canNotesDay;
+    const showNight = canNotesNight;
+    const defaultShift = myShifts[0] || (isEditor(user) ? "day" : "");
     if (!window._deskShift) window._deskShift = defaultShift;
     if (window._deskShift === "day" && !showDay && showNight) window._deskShift = "night";
     if (window._deskShift === "night" && !showNight && showDay) window._deskShift = "day";
     const shift = window._deskShift || defaultShift;
+    const allowed = canAccessDutyRoom(w, shift, user);
     return {
       shift: shift,
       showDay: showDay,
       showNight: showNight,
-      canChat: canOpenChat(w, shift, user),
-      canNotes: shift === "day" ? canNotesDay : canNotesNight,
+      canChat: allowed && canOpenChat(w, shift, user),
+      canNotes: allowed && (shift === "day" ? canNotesDay : canNotesNight),
+      otherTeam: !allowed,
       team: shift === "night" ? w.night : w.day
     };
   }
@@ -1373,8 +1443,10 @@
       "</div>";
   }
   function weekSelectHtml(w, compact) {
+    const offered = deskWeeksOffered(user);
+    const list = offered.some((x) => x.id === w.id) ? offered : offered.concat([w]);
     return '<label class="dl-week' + (compact ? " compact" : "") + '"><span class="sr-only">Week</span><select id="desk-week">' +
-      state.weeks.map((x) => '<option value="' + escapeHtml(x.id) + '"' + (x.id === w.id ? " selected" : "") + ">" + (compact ? "W" : "Week ") + escapeHtml(String(x.week)) + "</option>").join("") +
+      list.map((x) => '<option value="' + escapeHtml(x.id) + '"' + (x.id === w.id ? " selected" : "") + ">" + (compact ? "W" : "Week ") + escapeHtml(String(x.week)) + "</option>").join("") +
       "</select></label>";
   }
   function teamHeadHtml(w, st) {
@@ -1429,7 +1501,10 @@
     window._deskWeekId = w.id;
     const st = logShiftState(w);
     const tab = logTab();
-    const locked = !st.canNotes && !st.canChat ? '<div class="card"><p>This log is only for the ' + (st.shift || "selected") + " team this week, and notes also go to the Headteacher.</p><p class=\"muted\">You are not on this shift.</p></div>" : "";
+    const locked = (st.otherTeam || (!st.canNotes && !st.canChat))
+      ? '<div class="dl-other-wrap">' + weekSelectHtml(w, false) +
+        '<div class="card dl-other-team"><h2>This is another team\'s log</h2><p>You can open the Duty log for the weeks and shifts you are on. Ask the duty office if you need a different room.</p></div></div>'
+      : "";
     const attachOk = window._deskAttachReady === true && window._deskBucketReady === true;
     const chatPane = !st.canChat
       ? '<p class="hint">Chat is only for this ' + escapeHtml(st.shift) + " team. The developer can open both rooms.</p>"
@@ -1959,7 +2034,7 @@
       (s.id !== user.id ? '<button class="btn small danger rm-staff" data-id="' + escapeHtml(s.id) + '">Remove</button>' : '<span class="chip head">you</span>') + "</td></tr>"
     ).join("");
     return '<div id="sec-staff"><div class="section-head"><div><h2 class="serif" style="margin:0">Full command of DutyDesk</h2><p class="muted">Manage the staff list and roles, export the official rota, or restore the stamped Term III 2026 sheet. Passwords are kept in Supabase only.</p></div></div>' +
-      '<div class="grid two"><form class="card" id="staff-form"><h3>Add staff to the list</h3><label class="field"><span>Full name</span><input name="name" required></label><label class="field"><span>Username (optional)</span><input name="username" placeholder="auto from name"></label><label class="field"><span>First password</span><input name="password" type="password" minlength="8" required placeholder="At least 8 characters"></label><label class="field"><span>Role</span><select name="role"><option value="teacher">Teacher</option><option value="admin">Admin / duty office</option><option value="superadmin">Super Admin</option></select></label><button class="btn" type="submit">Add staff and sign-in</button><p class="hint">This creates their login and staff profile together. Give them the password privately.</p><p class="ok" id="staff-note"></p><p class="error" id="staff-error" role="alert"></p></form>' +
+      '<div class="grid two"><form class="card" id="staff-form"><h3>Add staff to the list</h3><label class="field"><span>Full name</span><input name="name" required></label><label class="field"><span>Username (optional)</span><input name="username" placeholder="auto from name"></label><label class="field"><span>First password</span><input name="password" type="password" minlength="10" required placeholder="At least 10 characters"></label><label class="field"><span>Role</span><select name="role"><option value="teacher">Teacher</option><option value="admin">Admin / duty office</option><option value="superadmin">Super Admin</option></select></label><button class="btn" type="submit">Add staff and sign-in</button><p class="hint">This creates their login and staff profile together. Give them the password privately. Use at least 10 characters, and do not use the username or a common password.</p><p class="ok" id="staff-note"></p><p class="error" id="staff-error" role="alert"></p></form>' +
       '<div class="card" id="sec-data"><h3>Dataset</h3><p class="muted">Passwords are kept only in Supabase and never shown here. Export JSON after you publish a new term so other devices can import it.</p><div class="btn-row"><button class="btn" id="export-json">Download JSON</button><label class="btn ghost">Import JSON<input type="file" id="import-json" accept="application/json" hidden></label><button class="btn danger" id="restore">Restore official rota</button></div></div></div>' +
       '<div class="table-wrap" style="margin-top:16px"><table><thead><tr><th>Name</th><th>Username</th><th>Role</th><th></th></tr></thead><tbody>' + rows + "</tbody></table></div></div>";
   }
@@ -2536,6 +2611,10 @@
           if (chatEl) chatEl.innerHTML = "<p class=\"hint\">Sign in to the school server to use chat.</p>";
           return;
         }
+        if (!canAccessDutyRoom(w, shift, user)) {
+          if (chatEl) chatEl.innerHTML = "";
+          return;
+        }
         const attachBefore = window._deskAttachReady;
         const bucketBefore = window._deskBucketReady;
         const termId = activeTerm().id;
@@ -2716,7 +2795,7 @@
       }, 10000);
       const sbLive = sbClient();
       const liveWeek = deskWeek();
-      if (sbLive && liveWeek) {
+      if (sbLive && liveWeek && canAccessDutyRoom(liveWeek, window._deskShift || "day", user)) {
         try {
           if (window._deskChannel) sbLive.removeChannel(window._deskChannel);
           if (window._deskPresence) sbLive.removeChannel(window._deskPresence);
@@ -2841,7 +2920,7 @@
         const sb = sbClient();
         const w = deskWeek();
         const shift = window._deskShift || "day";
-        const can = onTeam(shift === "night" ? w.night : w.day, user) || isHeadTeacher();
+        const can = canAccessDutyRoom(w, shift, user);
         if (!sb || !w || !can) return;
         const fd = new FormData(noteForm);
         const text = String(fd.get("body") || "").trim();
@@ -3236,14 +3315,15 @@
       if (err) err.textContent = "";
       if (!name) { if (err) err.textContent = "Enter the full name."; return; }
       if (name.length > 80) { if (err) err.textContent = "Keep the full name to 80 characters or fewer."; return; }
-      if (password.length < 8) { if (err) err.textContent = "The first password must be at least 8 characters."; return; }
-      if (password.length > 72) { if (err) err.textContent = "Keep the first password to 72 characters or fewer."; return; }
+      const pwProblem = await newPasswordError(password, username);
+      if (pwProblem) { if (err) err.textContent = pwProblem; return; }
       const sb = sbClient();
       if (!sb) { if (err) err.textContent = "The school server could not be reached. Check your data connection."; return; }
       const title = role === "superadmin" ? "Super Admin" : role === "admin" ? "Admin" : "Teacher";
       const res = await sb.rpc("p2_add_teacher", { p_username: username, p_full_name: name, p_password: password, p_role: role, p_title: title });
         if (res.error) {
-        if (err) err.textContent = "Could not add that staff member. Check the name, username and password, then try again.";
+        const msg = String((res.error && res.error.message) || "");
+        if (err) err.textContent = /password/i.test(msg) ? msg.replace(/^.*Password/i, "Password") : "Could not add that staff member. Check the name, username and password, then try again.";
         return;
       }
       await pullStaff();
@@ -3346,7 +3426,7 @@
         (forced ? "" : field("Current password", "pw-cur", "current-password", false)) +
         field("New password", "pw-new", "new-password", true) +
         field("Confirm new password", "pw-conf", "new-password", false) +
-        '<ul class="pw-rules" id="pw-rules"><li data-r="len">At least 8 characters</li><li data-r="mix">Letters and numbers</li><li data-r="match">Both passwords match</li></ul>' +
+        '<ul class="pw-rules" id="pw-rules"><li data-r="len">At least 10 characters</li><li data-r="mix">Letters and numbers</li><li data-r="match">Both passwords match</li></ul>' +
         '<p class="error lg-error" id="pw-error" role="alert"></p>' +
         '<button class="lg-submit" type="submit" id="pw-submit"><span class="lg-submit-label">Save new password</span></button>' +
         (forced ? '<button class="lg-theme" type="button" id="pw-signout"><span>Sign out</span></button>' : '<button class="lg-theme" type="button" id="pw-cancel"><span>Cancel</span></button>') +
@@ -3355,7 +3435,7 @@
   function pwFriendlyError(err) {
     const m = String((err && err.message) || "").toLowerCase();
     if (m.indexOf("different from the old") !== -1 || m.indexOf("same as") !== -1) return "Choose a password you have not used before.";
-    if (m.indexOf("weak") !== -1 || m.indexOf("at least") !== -1 || m.indexOf("characters") !== -1) return "That password is too weak. Use at least 8 characters, with letters and numbers.";
+    if (m.indexOf("weak") !== -1 || m.indexOf("at least") !== -1 || m.indexOf("characters") !== -1) return "That password is too weak. Use at least 10 characters, with letters and numbers.";
     if (m.indexOf("rate") !== -1 || m.indexOf("too many") !== -1) return "Too many tries. Wait a minute and try again.";
     if (m.indexOf("session") !== -1 || m.indexOf("jwt") !== -1 || m.indexOf("not authenticated") !== -1) return "Your sign-in has expired. Sign out and sign in again.";
     return "Could not change the password. Check your data connection and try again.";
@@ -3371,7 +3451,7 @@
     const label = btn.querySelector(".lg-submit-label");
     function check() {
       const v = nw.value;
-      const ok = { len: v.length >= 8, mix: /[A-Za-z]/.test(v) && /\d/.test(v), match: v.length > 0 && v === cf.value };
+      const ok = { len: v.length >= 10, mix: /[A-Za-z]/.test(v) && /\d/.test(v), match: v.length > 0 && v === cf.value };
       document.querySelectorAll("#pw-rules li").forEach((li) => li.classList.toggle("ok", !!ok[li.dataset.r]));
       return ok;
     }
@@ -3394,9 +3474,10 @@
       const v = nw.value;
       const ok = check();
       if (!forced && !cur.value) { err.textContent = "Enter your current password."; return; }
-      if (!ok.len || !ok.mix) { err.textContent = "Use at least 8 characters, with letters and numbers."; return; }
+      if (!ok.len || !ok.mix) { err.textContent = "Use at least 10 characters, with letters and numbers."; return; }
       if (!ok.match) { err.textContent = "The two new passwords do not match."; return; }
-      if (v.toLowerCase().indexOf(String(user.username || "").toLowerCase()) !== -1) { err.textContent = "Do not put your username in your password."; return; }
+      const pwProblem = await newPasswordError(v, user.username);
+      if (pwProblem) { err.textContent = pwProblem; return; }
       if (!forced && cur.value === v) { err.textContent = "Choose a password different from your current one."; return; }
       const sb = sbClient();
       if (!sb) { err.textContent = "The school server could not be reached. Check your data connection."; return; }

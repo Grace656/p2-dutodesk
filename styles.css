@@ -421,6 +421,10 @@ html[data-theme="dark"] .tabbar .tab.active {
   z-index: 35;
 }
 .log-page { max-width: 640px; margin: 0 auto; }
+.dl-other-wrap { padding: 8px 0 16px; }
+.dl-other-team { margin: 12px 14px; }
+.dl-other-team h2 { margin: 0 0 8px; font-size: 1.25rem; }
+.dl-other-team p { margin: 0; }
 .log-title { margin: 0 0 4px; font-size: 34px; }
 .log-week { margin: 0 0 12px; color: #005c2d; font-weight: 700; }
 html[data-theme="dark"] .log-week { color: var(--gold-2); }
