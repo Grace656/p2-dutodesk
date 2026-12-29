@@ -1,0 +1,5 @@
+# Duty Desk Supabase config used when deploying Edge Functions.
+# Project: oumytsltiefyntjrhjww
+
+[functions.broadcast]
+verify_jwt = true
