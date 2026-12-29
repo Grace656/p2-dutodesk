@@ -160,7 +160,10 @@ async function handleBroadcast(
   }
 
   const row = inserted.data;
-  const subs = await admin.from("push_subscriptions").select("endpoint, p256dh, auth_key");
+  const profs = await admin.from("staff_profiles").select("id");
+  if (profs.error) console.error("could not load staff for broadcast:", profs.error.message);
+  const staffIds = (profs.data || []).map((p) => p.id);
+  const subs = await admin.from("push_subscriptions").select("endpoint, p256dh, auth_key").in("user_id", staffIds);
   let fanout = { sent: 0, removed: 0 };
   if (subs.data && subs.data.length) {
     const payload = JSON.stringify({
