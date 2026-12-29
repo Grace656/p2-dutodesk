@@ -108,9 +108,9 @@
     if (!parsed) return true;
     const raw = String(parsed.raw_text || "");
     if (!raw) return false;
-    if (confidence != null && confidence < 68) return true;
+    if (confidence != null && confidence < 55) return true;
     if (/[?]/.test(raw)) return true;
-    if (parsed.subject && !parsed.teacher_code && /[0-9]/.test(raw) === false && raw.length > 10) return true;
+    if (parsed.subject && !parsed.teacher_code && raw.length > 14) return true;
     if (/[^A-Za-z0-9*\/.\-\s]/.test(raw)) return true;
     return false;
   }
@@ -327,6 +327,9 @@
     while (right > left + 10 && colDark(right) > 0.55) right--;
     return { left: left, top: top, right: right, bottom: bottom };
   }
+  function isGridInk(v) {
+    return v >= 85 && v <= 170;
+  }
   function findLines(gray, w, h, box, axis) {
     const scores = [];
     if (axis === "h") {
@@ -334,7 +337,7 @@
         let dark = 0, n = 0;
         for (let x = box.left; x <= box.right; x++) {
           n++;
-          if (gray[y * w + x] < 110) dark++;
+          if (isGridInk(gray[y * w + x])) dark++;
         }
         scores.push({ i: y, v: dark / n });
       }
@@ -343,12 +346,12 @@
         let dark = 0, n = 0;
         for (let y = box.top; y <= box.bottom; y++) {
           n++;
-          if (gray[y * w + x] < 110) dark++;
+          if (isGridInk(gray[y * w + x])) dark++;
         }
         scores.push({ i: x, v: dark / n });
       }
     }
-    const thresh = axis === "h" ? 0.28 : 0.22;
+    const thresh = axis === "h" ? 0.38 : 0.18;
     const lines = [];
     let run = null;
     scores.forEach((s) => {
@@ -356,16 +359,21 @@
         if (!run) run = { a: s.i, b: s.i, v: s.v };
         else { run.b = s.i; run.v = Math.max(run.v, s.v); }
       } else if (run) {
-        lines.push(Math.round((run.a + run.b) / 2));
+        lines.push({ i: Math.round((run.a + run.b) / 2), v: run.v });
         run = null;
       }
     });
-    if (run) lines.push(Math.round((run.a + run.b) / 2));
+    if (run) lines.push({ i: Math.round((run.a + run.b) / 2), v: run.v });
     const cleaned = [];
     lines.forEach((n) => {
-      if (!cleaned.length || n - cleaned[cleaned.length - 1] > 6) cleaned.push(n);
+      if (!cleaned.length || n.i - cleaned[cleaned.length - 1].i > 12) cleaned.push(n);
+      else if (n.v > cleaned[cleaned.length - 1].v) cleaned[cleaned.length - 1] = n;
     });
-    return cleaned;
+    return cleaned.map((n) => n.i);
+  }
+  function keepStrongLines(lines, want) {
+    if (lines.length <= want) return lines;
+    return lines.slice();
   }
   function upscaleCanvas(src, factor) {
     const canvas = document.createElement("canvas");
@@ -394,7 +402,7 @@
     return n ? dark / n : 0;
   }
   function prepCellCanvas(src, x0, y0, x1, y1) {
-    const pad = 2;
+    const pad = 5;
     const sx = Math.max(0, x0 + pad);
     const sy = Math.max(0, y0 + pad);
     const sw = Math.max(4, x1 - x0 - pad * 2);
@@ -411,7 +419,7 @@
     const img = ctx.getImageData(0, 0, canvas.width, canvas.height);
     for (let i = 0; i < img.data.length; i += 4) {
       const v = img.data[i] * 0.3 + img.data[i + 1] * 0.59 + img.data[i + 2] * 0.11;
-      const b = v < 150 ? 0 : 255;
+      const b = v < 140 ? 0 : 255;
       img.data[i] = img.data[i + 1] = img.data[i + 2] = b;
     }
     ctx.putImageData(img, 0, 0);
@@ -422,7 +430,12 @@
     const t = String(text || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
     if (!t) return "";
     if (allowed.indexOf(t) !== -1) return t;
-    const map = { S1: "1S", S2: "2S", S3: "3S", S4: "4S", S5: "5A", S6: "6A", "5E": "5E1", "6E": "6E1" };
+    const map = {
+      S1: "1S", S2: "2S", S3: "3S", S4: "4S", S5: "5A", S6: "6A", "5E": "5E1", "6E": "6E1",
+      "15": "1S", "18": "1S", IS: "1S", TH: "1H", IH: "1H", "1N": "1H",
+      "25": "2S", ZH: "2H", "2N": "2H", "35": "3S", BH: "3H", "3N": "3H",
+      "45": "4S", "4N": "4H", "5S": "5A", "6S": "6A"
+    };
     if (map[t] && allowed.indexOf(map[t]) !== -1) return map[t];
     const hit = allowed.find((c) => t.indexOf(c) !== -1);
     return hit || "";
@@ -440,18 +453,64 @@
     return { text: text, confidence: conf };
   }
 
+  function darkLines(gray, w, h, axis, box, threshCount) {
+    const hits = [];
+    if (axis === "h") {
+      for (let y = box.top; y <= box.bottom; y++) {
+        let n = 0;
+        for (let x = box.left; x <= box.right; x++) if (gray[y * w + x] < 180) n++;
+        if (n >= threshCount) hits.push(y);
+      }
+    } else {
+      for (let x = box.left; x <= box.right; x++) {
+        let n = 0;
+        for (let y = box.top; y <= box.bottom; y++) if (gray[y * w + x] < 180) n++;
+        if (n >= threshCount) hits.push(x);
+      }
+    }
+    const clustered = [];
+    hits.forEach((n) => {
+      if (!clustered.length || n - clustered[clustered.length - 1] > 6) clustered.push(n);
+    });
+    return clustered;
+  }
+  function fillWideGaps(lines) {
+    if (lines.length < 3) return lines;
+    const gaps = [];
+    for (let i = 1; i < lines.length; i++) gaps.push(lines[i] - lines[i - 1]);
+    const sorted = gaps.slice().sort((a, b) => a - b);
+    const mid = sorted[Math.floor(sorted.length / 2)] || 40;
+    const out = [lines[0]];
+    for (let i = 1; i < lines.length; i++) {
+      const gap = lines[i] - lines[i - 1];
+      if (gap > mid * 1.55) {
+        const parts = Math.round(gap / mid);
+        for (let p = 1; p < parts; p++) out.push(Math.round(lines[i - 1] + (gap * p) / parts));
+      }
+      out.push(lines[i]);
+    }
+    return out;
+  }
+  function scaleLines(lines, factor) {
+    return lines.map((n) => Math.round(n * factor));
+  }
+
   async function readTeachingCanvas(canvas, kind, onProgress) {
     const draft = emptyTeachingDraft(kind);
     const allowed = classesFor(kind);
-    let work = canvas;
-    if (work.width < 900) work = upscaleCanvas(work, Math.ceil(900 / work.width));
-    const gray = grayData(work);
-    const box = contentBox(gray, work.width, work.height);
-    const cropped = cropCanvas(work, box);
+    const gray0 = grayData(canvas);
+    const box0 = contentBox(gray0, canvas.width, canvas.height);
+    const tableH = Math.max(20, box0.bottom - box0.top);
+    const tableW = Math.max(20, box0.right - box0.left);
+    let hs0 = darkLines(gray0, canvas.width, canvas.height, "h", box0, Math.round(tableW * 0.45));
+    let vs0 = darkLines(gray0, canvas.width, canvas.height, "v", box0, Math.round(tableH * 0.35));
+    vs0 = fillWideGaps(vs0);
+    const factor = canvas.width < 1400 ? Math.max(2, Math.ceil(1400 / canvas.width)) : 1;
+    const work = factor === 1 ? canvas : upscaleCanvas(canvas, factor);
+    const cropped = work;
     const g2 = grayData(cropped);
-    const box2 = { left: 0, top: 0, right: cropped.width - 1, bottom: cropped.height - 1 };
-    let hs = findLines(g2, cropped.width, cropped.height, box2, "h");
-    let vs = findLines(g2, cropped.width, cropped.height, box2, "v");
+    let hs = scaleLines(hs0, factor);
+    let vs = scaleLines(vs0, factor);
     if (hs.length < 6 || vs.length < 6) {
       hs = [];
       vs = [];
@@ -459,49 +518,60 @@
     const Tesseract = await loadTesseract();
     const worker = await Tesseract.createWorker("eng");
     try {
-      await worker.setParameters({ tessedit_pageseg_mode: "6", tessedit_char_whitelist: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789*/.- " });
+      await worker.setParameters({ tessedit_pageseg_mode: "6" });
+      if (onProgress) onProgress(1, 3);
+      const full = await worker.recognize(cropped);
+      const words = ((full && full.data && full.data.words) || []).filter((w) => w && w.text && String(w.text).trim() && w.text !== "|");
       if (hs.length >= 6 && vs.length >= 6) {
-        const rows = [];
-        for (let r = 0; r < hs.length - 1; r++) {
-          const y0 = hs[r], y1 = hs[r + 1];
-          if (y1 - y0 < 8) continue;
-          const cols = [];
-          for (let c = 0; c < vs.length - 1; c++) {
-            const x0 = vs[c], x1 = vs[c + 1];
-            if (x1 - x0 < 8) continue;
-            cols.push({ x0: x0, x1: x1, y0: y0, y1: y1 });
-          }
-          if (cols.length) rows.push(cols);
-        }
-        const body = rows.slice(1);
-        let currentDay = 1;
+        let currentDay = 0;
         let classGuess = 0;
-        const total = body.length;
-        for (let i = 0; i < body.length; i++) {
-          if (onProgress) onProgress(i + 1, total);
-          const cols = body[i];
-          const texts = [];
-          for (let c = 0; c < cols.length; c++) {
-            const cell = cols[c];
-            const ink = cellInk(g2, cropped.width, cell.x0, cell.y0, cell.x1, cell.y1);
-            if (ink < 0.02) { texts.push({ text: "", confidence: 99 }); continue; }
-            const piece = prepCellCanvas(cropped, cell.x0, cell.y0, cell.x1, cell.y1);
-            texts.push(await ocrCanvas(worker, piece));
+        let started = false;
+        const sortedWords = words.slice().sort((a, b) => ((a.bbox.y0 + a.bbox.y1) / 2) - ((b.bbox.y0 + b.bbox.y1) / 2));
+        const clusters = [];
+        sortedWords.forEach((w) => {
+          const y = (w.bbox.y0 + w.bbox.y1) / 2;
+          const last = clusters[clusters.length - 1];
+          if (!last || Math.abs(y - last.y) > 16) clusters.push({ y: y, words: [w] });
+          else {
+            last.words.push(w);
+            last.y = (last.y * (last.words.length - 1) + y) / last.words.length;
           }
-          const dayHit = nearestDay((texts[0] && texts[0].text) || "");
-          if (dayHit) currentDay = dayHit;
-          let cls = nearestClass((texts[1] && texts[1].text) || (texts[0] && texts[0].text) || "", allowed);
+        });
+        const body = clusters.filter((c) => {
+          const text = c.words.map((w) => w.text).join(" ");
+          return !/days|clas|prep|10:40|8:00|11:10|timetable|school/i.test(text);
+        });
+        body.forEach((band, i) => {
+          if (onProgress) onProgress(i + 1, body.length);
+          const rowWords = band.words.slice().sort((a, b) => a.bbox.x0 - b.bbox.x0);
+          const colText = vs.slice(0, -1).map((x0, c) => {
+            const x1 = vs[c + 1];
+            const hit = rowWords.filter((w) => {
+              const x = (w.bbox.x0 + w.bbox.x1) / 2;
+              return x >= x0 - 4 && x <= x1 + 4;
+            });
+            const conf = hit.length ? hit.reduce((s, w) => s + (w.confidence || 0), 0) / hit.length : 0;
+            return { text: hit.map((w) => w.text).join(" ").trim(), confidence: conf };
+          });
+          const dayHit = nearestDay(colText.map((c) => c.text).join(" "));
+          if (dayHit) { currentDay = dayHit; started = true; }
+          let cls = nearestClass((colText[1] && colText[1].text) || "", allowed) || nearestClass((colText[0] && colText[0].text) || "", allowed);
+          if (!started && !cls) return;
           if (!cls) {
+            if (!started) return;
             cls = allowed[classGuess % allowed.length];
             classGuess++;
           } else {
+            started = true;
+            if (!currentDay) currentDay = 1;
             classGuess = allowed.indexOf(cls) + 1;
           }
           const row = draft.rows.find((r) => r.day === currentDay && r.class_code === cls);
-          if (!row) continue;
-          const periodCols = cols.length >= 9 ? texts.slice(2, 9) : texts.slice(Math.max(0, texts.length - 7));
+          if (!row) return;
+          const periodCols = colText.length >= 9 ? colText.slice(2, 9) : colText.slice(Math.max(0, colText.length - 7));
           PERIODS.forEach((p, pi) => {
             const got = periodCols[pi] || { text: "", confidence: 0 };
+            if (!got.text) return;
             const parsed = parseCell(got.text);
             const unclear = cellUnclear(parsed, got.confidence);
             row.cells[p.id] = {
@@ -510,15 +580,13 @@
               subject_2: parsed.subject_2,
               teacher_code_2: parsed.teacher_code_2,
               raw_text: parsed.raw_text || got.text,
-              unclear: unclear && !!(parsed.raw_text || got.text)
+              unclear: unclear
             };
-            if (row.cells[p.id].unclear) draft.unclear++;
+            if (unclear) draft.unclear++;
           });
-        }
+        });
       } else {
-        const full = await worker.recognize(cropped);
-        const text = (full && full.data && full.data.text) || "";
-        parseTeachingText(text, draft, allowed);
+        parseTeachingText((full && full.data && full.data.text) || "", draft, allowed);
       }
     } finally {
       await worker.terminate();

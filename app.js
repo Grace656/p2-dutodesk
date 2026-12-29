@@ -1788,7 +1788,6 @@
       '<header class="desk-top"><img class="desk-avatar" src="badge.jpg" alt="">' +
       '<div class="desk-hello"><strong>Hello, ' + escapeHtml(first) + '</strong><span>' + escapeHtml(roleLabel(user)) + " · " + escapeHtml(TERM_NAMES[t.term] || "") + "</span></div>" +
       '<button type="button" class="desk-icon-btn term-chip-mini" id="term-open" aria-label="Change term">' + escapeHtml(String(t.year).slice(2)) + "</button>" +
-      '<button type="button" class="desk-icon-btn" id="tt-open" aria-label="Timetable">' + ICON.calendar + "</button>" +
       '<button type="button" class="desk-icon-btn" id="bell-btn" aria-label="Announcements">' + ICON.bell + (unread ? '<span class="bell-badge">' + (unread > 9 ? "9+" : unread) + "</span>" : "") + "</button>" +
       '<button type="button" class="desk-icon-btn" id="menu-btn" aria-label="Menu">☰</button></header>' +
       '<div class="desk-stage"><div class="desk-hero-motion" id="desk-hero"></div>' +
@@ -3034,8 +3033,6 @@
     if (user && window._pushSyncedFor !== user.id) { window._pushSyncedFor = user.id; pushSync().catch(function () {}); }
     paintPush();
     bindDeskMotion();
-    const ttOpen = document.getElementById("tt-open");
-    if (ttOpen) ttOpen.onclick = () => { go("/timetable"); };
     const bellBtn = document.getElementById("bell-btn");
     if (bellBtn) bellBtn.onclick = () => { go("/news"); };
     const tabFab = document.getElementById("tab-fab");
