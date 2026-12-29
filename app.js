@@ -2125,7 +2125,7 @@
       function placeChatLayer(layer, anchor) {
         const rect = anchor.getBoundingClientRect();
         const mine = layer.classList.contains("me");
-        const width = Math.min(288, window.innerWidth - 24);
+        const width = Math.min(300, window.innerWidth - 24);
         let left = mine ? rect.right - width : rect.left;
         left = Math.max(12, Math.min(left, window.innerWidth - width - 12));
         layer.style.left = left + "px";
