@@ -1444,9 +1444,12 @@
   }
   function weekSelectHtml(w, compact) {
     const offered = deskWeeksOffered(user);
-    const list = offered.some((x) => x.id === w.id) ? offered : offered.concat([w]);
+    const extra = w && !offered.some((x) => x.id === w.id)
+      ? '<option value="' + escapeHtml(w.id) + '" selected disabled>' + (compact ? "W" : "Week ") + escapeHtml(String(w.week)) + "</option>"
+      : "";
     return '<label class="dl-week' + (compact ? " compact" : "") + '"><span class="sr-only">Week</span><select id="desk-week">' +
-      list.map((x) => '<option value="' + escapeHtml(x.id) + '"' + (x.id === w.id ? " selected" : "") + ">" + (compact ? "W" : "Week ") + escapeHtml(String(x.week)) + "</option>").join("") +
+      extra +
+      offered.map((x) => '<option value="' + escapeHtml(x.id) + '"' + (x.id === w.id ? " selected" : "") + ">" + (compact ? "W" : "Week ") + escapeHtml(String(x.week)) + "</option>").join("") +
       "</select></label>";
   }
   function teamHeadHtml(w, st) {
