@@ -1262,6 +1262,89 @@
     }
     return '<button type="button" class="dl-file" data-path="' + escapeHtml(row.attachment_path) + '" data-name="' + name + '"><span>PDF</span>' + name + "</button>";
   }
+  const CHAT_EDIT_MS = 15 * 60 * 1000;
+  const HIDDEN_CHAT_KEY = "p2-dutodesk-chat-hidden";
+  const ICON_EDIT = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h4L19 9a2.1 2.1 0 0 0-3-3L5 17z"/><path d="M14.5 7.5l3 3"/></svg>';
+  const ICON_COPY = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></svg>';
+  const ICON_TRASH = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16"/><path d="M9 7V4h6v3"/><path d="M6 7l1 13h10l1-13"/><path d="M10 11v6M14 11v6"/></svg>';
+  const ICON_TRASH_ME = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16"/><path d="M9 7V4h6v3"/><path d="M6 7l1 13h10l1-13"/></svg>';
+  const ICON_TICK = '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M9 16.2 4.8 12l-1.4 1.4L9 19 21 7l-1.4-1.4z"/></svg>';
+  const ICON_SEND = '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M3 20.5V14l12-2l-12-2V3.5L22 12z"/></svg>';
+  const ICON_BAN = '<svg class="ban" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M5.6 5.6l12.8 12.8"/></svg>';
+  const ICON_CLOCK = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>';
+  function chatMutateReady() {
+    return window._deskChatMutateReady === true;
+  }
+  function missingRpc(error) {
+    const msg = String((error && (error.message || error.code || error.statusCode)) || "").toLowerCase();
+    return missingSchema(error) || /pgrst202|42883|could not find the function|function .* does not exist/.test(msg);
+  }
+  function localHiddenIds() {
+    try {
+      const raw = JSON.parse(localStorage.getItem(HIDDEN_CHAT_KEY) || "[]");
+      return Array.isArray(raw) ? raw.map(String) : [];
+    } catch (e) {
+      return [];
+    }
+  }
+  function rememberHiddenId(id) {
+    const ids = localHiddenIds();
+    if (ids.indexOf(String(id)) === -1) ids.push(String(id));
+    localStorage.setItem(HIDDEN_CHAT_KEY, JSON.stringify(ids));
+  }
+  function hiddenChatIds() {
+    const ids = {};
+    localHiddenIds().forEach((id) => { ids[id] = true; });
+    (window._deskHiddenIds || []).forEach((id) => { ids[String(id)] = true; });
+    return ids;
+  }
+  function isOwnChat(msg) {
+    return !!(msg && user && msg.author_username === user.username);
+  }
+  function chatAgeMs(msg) {
+    const stamp = msg && msg.created_at ? new Date(msg.created_at).getTime() : 0;
+    return stamp ? Date.now() - stamp : CHAT_EDIT_MS + 1;
+  }
+  function canEditChat(msg) {
+    return chatMutateReady() && isOwnChat(msg) && !msg.deleted_at && !msg._pending && !msg._failed && chatAgeMs(msg) < CHAT_EDIT_MS;
+  }
+  function canDeleteChat(msg) {
+    return chatMutateReady() && msg && !msg._pending && !msg._failed && (isOwnChat(msg) || isAdmin(user));
+  }
+  function canCopyChat(msg) {
+    return !!(msg && !msg.deleted_at && String(msg.body || "").trim());
+  }
+  function deletedByAdmin(msg) {
+    if (!msg || !msg.deleted_at || !msg.deleted_by) return false;
+    const author = staffByUsername(msg.author_username);
+    if (author && author.authId) return String(msg.deleted_by) !== String(author.authId);
+    if (user && isOwnChat(msg) && user.authId) return String(msg.deleted_by) !== String(user.authId);
+    return true;
+  }
+  function deletedBubbleHtml(msg, mid) {
+    const admin = deletedByAdmin(msg);
+    return '<div class="dl-b deleted' + (mid || "") + '" data-id="' + escapeHtml(msg.id || "") + '">' + ICON_BAN +
+      "<span>" + (admin ? "This message was removed by an admin" : "This message was deleted") + "</span></div>";
+  }
+  function findChatMsg(id) {
+    const rows = (window._deskChats || []).concat(window._pendingChat || []);
+    return rows.find((m) => String(m.id) === String(id)) || null;
+  }
+  function closeChatOverlays() {
+    document.querySelectorAll(".chat-scrim, .lp-layer, .del-sheet").forEach((el) => el.remove());
+    document.querySelectorAll(".dl-grp.lp-target, .dl-grp.del-target").forEach((el) => {
+      el.classList.remove("lp-target");
+      el.classList.remove("del-target");
+    });
+    window._chatMenuId = null;
+    window._chatDeleteId = null;
+  }
+  function editBarHtml() {
+    const edit = window._chatEdit;
+    if (!edit) return "";
+    return '<div class="edit-bar" id="chat-edit-bar"><span class="edit-ico">' + ICON_EDIT + '</span><div class="edit-copy"><b>Editing message</b><span>' +
+      escapeHtml(edit.original || "") + '</span></div><button type="button" class="edit-x" id="chat-edit-cancel" aria-label="Cancel editing">✕</button></div>';
+  }
   function logShiftState(w) {
     const myShifts = weekShiftsFor(w, user);
     const canNotesDay = onTeam(w.day, user) || isHeadTeacher();
@@ -1353,11 +1436,12 @@
       : teamHeadHtml(w, st) +
         '<div class="dl-msgs" id="chat-log"></div>' +
         '<button type="button" class="dl-jump" id="chat-jump" hidden>New messages</button>' +
-        '<form class="dl-comp" id="chat-form">' +
+        '<form class="dl-comp' + (window._chatEdit ? " is-editing" : "") + '" id="chat-form">' +
+          editBarHtml() +
           '<div class="dl-comp-box">' +
             '<textarea name="body" id="chat-body" maxlength="500" rows="1" placeholder="Message the ' + (st.shift === "night" ? "Night" : "Day") + ' team" autocomplete="off"></textarea>' +
-            (attachOk ? '<label class="dl-clip" title="Attach a photo or PDF"><input type="file" id="chat-file" accept="image/jpeg,image/png,image/webp,image/gif,application/pdf" hidden><span aria-hidden="true">📎</span></label>' : "") +
-            '<button class="dl-send" id="chat-send" type="submit" disabled aria-label="Send"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M3 20.5V14l12-2l-12-2V3.5L22 12z"/></svg></button>' +
+            (attachOk && !window._chatEdit ? '<label class="dl-clip" title="Attach a photo or PDF"><input type="file" id="chat-file" accept="image/jpeg,image/png,image/webp,image/gif,application/pdf" hidden><span aria-hidden="true">📎</span></label>' : "") +
+            '<button class="dl-send' + (window._chatEdit ? " save" : "") + '" id="chat-send" type="submit" disabled aria-label="' + (window._chatEdit ? "Save edit" : "Send") + '">' + (window._chatEdit ? ICON_TICK : ICON_SEND) + "</button>" +
           "</div>" +
           '<p class="dl-attach-name" id="chat-attach-name" hidden></p>' +
         "</form>";
@@ -2038,6 +2122,223 @@
           if (window._signedUrls[path]) img.src = window._signedUrls[path];
         }
       }
+      function placeChatLayer(layer, anchor) {
+        const rect = anchor.getBoundingClientRect();
+        const mine = layer.classList.contains("me");
+        const width = Math.min(300, window.innerWidth - 24);
+        let left = mine ? rect.right - width : rect.left;
+        left = Math.max(12, Math.min(left, window.innerWidth - width - 12));
+        layer.style.left = left + "px";
+        layer.style.width = width + "px";
+        const estimated = 220;
+        let top = rect.top;
+        if (top + estimated > window.innerHeight - 12) top = Math.max(12, window.innerHeight - estimated - 12);
+        layer.style.top = top + "px";
+      }
+      function openChatMenu(msg, anchor) {
+        if (!msg || !msg.id) return;
+        const canEdit = canEditChat(msg);
+        const canCopy = canCopyChat(msg);
+        const canDelete = canDeleteChat(msg);
+        if (!canEdit && !canCopy && !canDelete) return;
+        closeChatOverlays();
+        window._chatMenuId = msg.id;
+        const group = anchor.closest(".dl-grp");
+        if (group) group.classList.add("lp-target");
+        const scrim = document.createElement("div");
+        scrim.className = "chat-scrim";
+        scrim.onclick = closeChatOverlays;
+        const layer = document.createElement("div");
+        layer.className = "lp-layer " + (isOwnChat(msg) ? "me" : "them");
+        const bubble = msg.deleted_at
+          ? deletedBubbleHtml(msg, "")
+          : '<div class="dl-b">' + (msg.body ? formatChatHtml(msg.body) : escapeHtml(msg.attachment_name || "Attachment")) + "</div>";
+        layer.innerHTML = '<div class="lp-msg">' + bubble + avatarHtml(msg.author_name, msg.author_username) + "</div>" +
+          '<div class="lp-menu">' +
+          (canEdit ? '<button type="button" class="lp-item" data-act="edit">' + ICON_EDIT + "<span>Edit</span></button>" : "") +
+          (canCopy ? '<button type="button" class="lp-item" data-act="copy">' + ICON_COPY + "<span>Copy</span></button>" : "") +
+          (canDelete ? '<button type="button" class="lp-item danger" data-act="delete">' + ICON_TRASH + "<span>Delete</span></button>" : "") +
+          ((canEdit || canDelete) ? '<div class="lp-hint">' + ICON_CLOCK + "<span>Edit within 15 min · Delete any time</span></div>" : "") +
+          "</div>";
+        document.body.appendChild(scrim);
+        document.body.appendChild(layer);
+        placeChatLayer(layer, group || anchor);
+        layer.querySelectorAll(".lp-item").forEach((btn) => {
+          btn.onclick = () => {
+            const act = btn.dataset.act;
+            if (act === "copy") {
+              closeChatOverlays();
+              copyChatText(msg.body);
+              return;
+            }
+            if (act === "edit") {
+              closeChatOverlays();
+              startChatEdit(msg);
+              return;
+            }
+            if (act === "delete") openDeleteSheet(msg);
+          };
+        });
+      }
+      function copyChatText(text) {
+        const value = String(text || "");
+        if (!value) return;
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(value).catch(function () {});
+          return;
+        }
+        const box = document.createElement("textarea");
+        box.value = value;
+        document.body.appendChild(box);
+        box.select();
+        try { document.execCommand("copy"); } catch (e) {}
+        box.remove();
+      }
+      function startChatEdit(msg) {
+        if (!canEditChat(msg)) return;
+        window._chatDraft = window._chatEdit ? window._chatDraft : String((document.getElementById("chat-body") || {}).value || "");
+        window._chatEdit = { id: msg.id, original: msg.body || "", hasAttach: !!msg.attachment_path };
+        render();
+      }
+      function cancelChatEdit() {
+        const draft = window._chatDraft || "";
+        window._chatEdit = null;
+        window._chatDraft = "";
+        render();
+        const box = document.getElementById("chat-body");
+        if (box) {
+          box.value = draft;
+          growChatBox();
+        }
+      }
+      function openDeleteSheet(msg) {
+        if (!canDeleteChat(msg)) return;
+        closeChatOverlays();
+        window._chatDeleteId = msg.id;
+        const group = document.querySelector('.dl-b[data-id="' + msg.id + '"], .dl-thumb[data-id="' + msg.id + '"], .dl-file[data-id="' + msg.id + '"]');
+        const wrap = group && group.closest(".dl-grp");
+        if (wrap) wrap.classList.add("del-target");
+        const scrim = document.createElement("div");
+        scrim.className = "chat-scrim soft";
+        scrim.onclick = closeChatOverlays;
+        const sheet = document.createElement("div");
+        sheet.className = "del-sheet";
+        const own = isOwnChat(msg);
+        sheet.innerHTML = '<div class="grab"></div><h3>Delete message?</h3>' +
+          '<button type="button" class="del-opt red" data-del="everyone">' + ICON_TRASH + "<span>Delete for everyone</span></button>" +
+          (own || !isAdmin(user) ? '<button type="button" class="del-opt" data-del="me">' + ICON_TRASH_ME + "<span>Delete for me</span></button>" : "") +
+          '<button type="button" class="del-opt cancel" data-del="cancel">Cancel</button>' +
+          '<p class="del-note">Delete any time, no time limit. Admins can delete anyone’s message.</p>';
+        document.body.appendChild(scrim);
+        document.body.appendChild(sheet);
+        sheet.querySelectorAll("[data-del]").forEach((btn) => {
+          btn.onclick = () => {
+            const kind = btn.dataset.del;
+            if (kind === "cancel") { closeChatOverlays(); return; }
+            if (kind === "everyone") deleteChatEveryone(msg);
+            if (kind === "me") hideChatForMe(msg);
+          };
+        });
+      }
+      async function deleteChatEveryone(msg) {
+        const sb = sbClient();
+        if (!sb || !msg || !msg.id) return;
+        const path = msg.attachment_path || "";
+        const res = await sb.rpc("duty_chat_delete", { p_id: msg.id });
+        if (res.error) {
+          if (missingRpc(res.error)) {
+            window._deskChatMutateReady = false;
+            closeChatOverlays();
+            renderChat(window._deskChats || []);
+            return;
+          }
+          alert(res.error.message || "Could not delete that message.");
+          return;
+        }
+        if (path) {
+          try { await sb.storage.from(ATTACH_BUCKET).remove([path]); } catch (e) {}
+        }
+        closeChatOverlays();
+        await loadDesk();
+      }
+      async function hideChatForMe(msg) {
+        const sb = sbClient();
+        if (!msg || !msg.id) return;
+        rememberHiddenId(msg.id);
+        window._deskHiddenIds = (window._deskHiddenIds || []).concat([msg.id]);
+        if (sb) {
+          const rpc = await sb.rpc("duty_chat_hide", { p_id: msg.id });
+          if (rpc.error) {
+            const ins = await sb.from("duty_chat_hidden").insert({ user_id: user.authId, message_id: msg.id });
+            if (ins.error && missingRpc(rpc.error) && missingSchema(ins.error)) {
+              // Keep the local hide so this phone still drops the bubble.
+            } else if (ins.error && String(ins.error.code || "") !== "23505") {
+              alert("Could not hide that message on every phone. It is hidden on this phone.");
+            }
+          }
+        }
+        closeChatOverlays();
+        renderChat(window._deskChats || []);
+      }
+      async function saveChatEdit(body) {
+        const sb = sbClient();
+        const edit = window._chatEdit;
+        if (!sb || !edit) return;
+        const res = await sb.rpc("duty_chat_edit", { p_id: edit.id, p_body: body });
+        if (res.error) {
+          if (missingRpc(res.error)) {
+            window._deskChatMutateReady = false;
+            window._chatEdit = null;
+            render();
+            return;
+          }
+          alert(res.error.message || "Could not save that edit.");
+          return;
+        }
+        window._chatEdit = null;
+        window._chatDraft = "";
+        render();
+        await loadDesk();
+      }
+      function bindChatMessageActions(chatEl) {
+        if (!chatEl) return;
+        let pressTimer = null;
+        let pressTarget = null;
+        function clearPress() {
+          if (pressTimer) clearTimeout(pressTimer);
+          pressTimer = null;
+          pressTarget = null;
+        }
+        function targetMsg(node) {
+          const hit = node && node.closest ? node.closest("[data-id]") : null;
+          if (!hit || !chatEl.contains(hit)) return null;
+          return findChatMsg(hit.getAttribute("data-id"));
+        }
+        chatEl.querySelectorAll("[data-id]").forEach((el) => {
+          el.addEventListener("contextmenu", (e) => {
+            const msg = targetMsg(el);
+            if (!msg) return;
+            e.preventDefault();
+            openChatMenu(msg, el);
+          });
+        });
+        chatEl.addEventListener("pointerdown", (e) => {
+          if (e.pointerType === "mouse" && e.button !== 0) return;
+          const msg = targetMsg(e.target);
+          if (!msg) return;
+          pressTarget = e.target.closest("[data-id]");
+          pressTimer = setTimeout(() => {
+            if (pressTarget) openChatMenu(msg, pressTarget);
+            clearPress();
+          }, 480);
+        });
+        chatEl.addEventListener("pointerup", clearPress);
+        chatEl.addEventListener("pointercancel", clearPress);
+        chatEl.addEventListener("pointermove", (e) => {
+          if (!pressTarget) return;
+          if (Math.abs(e.movementX) + Math.abs(e.movementY) > 8) clearPress();
+        });
+      }
       function seenPeople(msg) {
         const reads = window._deskReads || [];
         const stamp = msg && msg.created_at ? new Date(msg.created_at).getTime() : 0;
@@ -2049,12 +2350,16 @@
       function renderChat(chats) {
         const chatEl = document.getElementById("chat-log");
         if (!chatEl) return;
+        const keepMenu = window._chatMenuId;
+        const keepDelete = window._chatDeleteId;
+        closeChatOverlays();
         const w = deskWeek();
         const shift = window._deskShift || "day";
         const team = shift === "night" ? (w && w.night) : (w && w.day);
         const stick = nearBottom(chatEl) || window._chatStick !== false;
         const pending = window._pendingChat || [];
-        const rows = (chats || []).concat(pending);
+        const hidden = hiddenChatIds();
+        const rows = (chats || []).concat(pending).filter((m) => !m.id || !hidden[String(m.id)]);
         if (!rows.length) {
           chatEl.innerHTML = '<p class="hint">No messages yet</p>';
           return;
@@ -2062,7 +2367,7 @@
         let html = "";
         let lastDay = "";
         let i = 0;
-        const mineLatest = rows.filter((m) => m.author_username === user.username && !m._pending && !m._failed).slice(-1)[0];
+        const mineLatest = rows.filter((m) => m.author_username === user.username && !m._pending && !m._failed && !m.deleted_at).slice(-1)[0];
         while (i < rows.length) {
           const first = rows[i];
           const day = kampalaDate(first.created_at);
@@ -2073,24 +2378,32 @@
           const mine = first.author_username === user.username;
           const group = [first];
           let j = i + 1;
-          while (j < rows.length && rows[j].author_username === first.author_username && kampalaDate(rows[j].created_at) === day && !rows[j]._pending && !first._pending) {
+          while (j < rows.length && rows[j].author_username === first.author_username && kampalaDate(rows[j].created_at) === day && !rows[j]._pending && !first._pending && !rows[j].deleted_at && !first.deleted_at) {
             group.push(rows[j]);
             j++;
           }
           const tag = mine ? "" : roleTagFor(first.author_name, first.author_username, team);
-          html += '<div class="dl-grp' + (mine ? " me" : " them") + '">' +
+          const last = group[group.length - 1];
+          const editing = window._chatEdit && group.some((m) => String(m.id) === String(window._chatEdit.id));
+          html += '<div class="dl-grp' + (mine ? " me" : " them") + (editing ? " editing-src" : "") + '" data-group="' + escapeHtml(first.id || first._localId || "") + '">' +
             (mine ? "" : avatarHtml(first.author_name, first.author_username)) +
             '<div class="dl-col">' +
             (mine ? "" : '<div class="dl-nm">' + escapeHtml(first.author_name) + (tag ? " <small>" + escapeHtml(tag) + "</small>" : "") + "</div>") +
             group.map((m, idx) => {
-              const mid = group.length > 1 && idx > 0 && idx < group.length - 1 ? " mid" : (group.length > 1 && idx > 0 ? " mid" : "");
-              const body = m.body ? '<div class="dl-b' + mid + '">' + formatChatHtml(m.body) + "</div>" : "";
-              return body + attachChipHtml(m);
+              const mid = group.length > 1 && idx > 0 ? " mid" : "";
+              const idAttr = m.id ? ' data-id="' + escapeHtml(m.id) + '"' : "";
+              if (m.deleted_at) return deletedBubbleHtml(m, mid);
+              const body = m.body ? '<div class="dl-b' + mid + '"' + idAttr + ">" + formatChatHtml(m.body) + "</div>" : "";
+              const attach = attachChipHtml(m);
+              const attachWrap = attach && m.id ? attach.replace("<button ", '<button data-id="' + escapeHtml(m.id) + '" ') : attach;
+              return body + attachWrap;
             }).join("") +
-            '<div class="dl-st">' + escapeHtml(fmtTime(group[group.length - 1].created_at)) +
+            '<div class="dl-st">' + escapeHtml(fmtTime(last.created_at)) +
+            (group.some((m) => m.edited_at && !m.deleted_at) ? ' <span class="edited-tag">Edited</span>' : "") +
+            (last.deleted_at && deletedByAdmin(last) ? ' <span class="edited-tag">Removed by admin</span>' : "") +
             (first._pending ? " · Sending" : "") +
             (first._failed ? ' · <button type="button" class="dl-retry" data-retry="' + escapeHtml(first._localId) + '">Retry</button>' : "") +
-            (mine && !first._pending && !first._failed ? (window._deskReadsReady && mineLatest && group[group.length - 1].id === mineLatest.id
+            (mine && !first._pending && !first._failed && !last.deleted_at ? (window._deskReadsReady && mineLatest && last.id === mineLatest.id
               ? (function () {
                 const who = seenPeople(mineLatest);
                 const seen = who.length > 0;
@@ -2114,6 +2427,7 @@
         chatEl.querySelectorAll(".dl-file").forEach((btn) => {
           btn.onclick = () => openAttach(btn.dataset.path, false);
         });
+        bindChatMessageActions(chatEl);
         const seenBtn = document.getElementById("seen-btn");
         if (seenBtn && mineLatest) {
           seenBtn.onclick = () => {
@@ -2133,6 +2447,14 @@
           window._deskHasNew = true;
         }
         paintJump();
+        if (keepMenu) {
+          const again = findChatMsg(keepMenu);
+          const el = again && chatEl.querySelector('[data-id="' + keepMenu + '"]');
+          if (again && el) openChatMenu(again, el);
+        } else if (keepDelete) {
+          const againDel = findChatMsg(keepDelete);
+          if (againDel) openDeleteSheet(againDel);
+        }
       }
       function renderNotes(notes) {
         const notesEl = document.getElementById("notes-log");
@@ -2172,10 +2494,19 @@
           const anyNote = await sb.from("duty_notes").select("*").limit(1);
           sample = (anyNote.data && anyNote.data[0]) || null;
         }
-        const colsReady = !!(sample && Object.prototype.hasOwnProperty.call(sample, "attachment_path"));
+        const attachProbe = await sb.from("duty_chat").select("attachment_path").limit(1);
+        const colsReady = !attachProbe.error || !!(sample && Object.prototype.hasOwnProperty.call(sample, "attachment_path"));
         window._deskAttachReady = colsReady;
         window._deskReadsReady = false;
         window._deskBucketReady = false;
+        const mutateProbe = await sb.from("duty_chat").select("edited_at, deleted_at, deleted_by").limit(1);
+        window._deskChatMutateReady = !mutateProbe.error;
+        if (window._deskChatMutateReady) {
+          const hideProbe = await sb.from("duty_chat_hidden").select("message_id").limit(1);
+          window._deskChatHideReady = !hideProbe.error;
+        } else {
+          window._deskChatHideReady = false;
+        }
         if (!colsReady) return;
         const readProbe = await sb.from("duty_chat_reads").select("user_id").limit(1);
         window._deskReadsReady = !readProbe.error;
@@ -2213,6 +2544,13 @@
         window._deskChats = chatsRes.data || [];
         window._deskNotes = notesRes.data || [];
         await probeDeskCaps(sb, window._deskChats, window._deskNotes);
+        if (window._deskChatMutateReady == null && window._deskChats[0] && Object.prototype.hasOwnProperty.call(window._deskChats[0], "edited_at")) {
+          window._deskChatMutateReady = true;
+        }
+        if (window._deskChatHideReady && user.authId) {
+          const hidden = await sb.from("duty_chat_hidden").select("message_id").eq("user_id", user.authId);
+          if (!hidden.error) window._deskHiddenIds = (hidden.data || []).map((r) => r.message_id);
+        }
         if (attachBefore !== window._deskAttachReady || bucketBefore !== window._deskBucketReady) {
           render();
           return;
@@ -2354,7 +2692,10 @@
         box.style.height = "auto";
         box.style.height = Math.min(120, box.scrollHeight) + "px";
         const hasFile = !!(window._chatFile);
-        if (send) send.disabled = !String(box.value || "").trim() && !hasFile;
+        const editing = !!window._chatEdit;
+        if (send) send.disabled = editing
+          ? (!String(box.value || "").trim() && !(window._chatEdit && window._chatEdit.hasAttach))
+          : (!String(box.value || "").trim() && !hasFile);
       }
       function liftComposer() {
         const page = document.querySelector(".log-page.is-chat");
@@ -2382,8 +2723,10 @@
           const shiftLive = window._deskShift || "day";
           window._deskChannel = sbLive.channel("desk-" + activeTerm().id + "-" + liveWeek.id + "-" + shiftLive)
             .on("postgres_changes", { event: "INSERT", schema: "public", table: "duty_chat" }, function () { loadDesk(); })
+            .on("postgres_changes", { event: "UPDATE", schema: "public", table: "duty_chat" }, function () { loadDesk(); })
             .on("postgres_changes", { event: "INSERT", schema: "public", table: "duty_notes" }, function () { loadDesk(); })
             .on("postgres_changes", { event: "*", schema: "public", table: "duty_chat_reads" }, function () { loadDesk(); })
+            .on("postgres_changes", { event: "*", schema: "public", table: "duty_chat_hidden" }, function () { loadDesk(); })
             .subscribe();
           window._deskPresence = sbLive.channel("duty-presence-" + activeTerm().id + "-" + liveWeek.id + "-" + shiftLive, { config: { presence: { key: user.authId || user.username } } });
           window._deskPresence.on("presence", { event: "sync" }, function () {
@@ -2418,9 +2761,15 @@
       const chatBody = document.getElementById("chat-body");
       const chatFile = document.getElementById("chat-file");
       if (chatBody) {
+        if (window._chatEdit) {
+          chatBody.value = window._chatEdit.original || "";
+          setTimeout(() => { try { chatBody.focus(); } catch (e) {} }, 30);
+        } else if (window._chatDraft) chatBody.value = window._chatDraft;
         chatBody.addEventListener("input", growChatBox);
         growChatBox();
       }
+      const editCancel = document.getElementById("chat-edit-cancel");
+      if (editCancel) editCancel.onclick = () => cancelChatEdit();
       if (chatFile) {
         chatFile.onchange = () => {
           window._chatFile = chatFile.files && chatFile.files[0] ? chatFile.files[0] : null;
@@ -2435,6 +2784,15 @@
       if (chatForm) chatForm.onsubmit = async (e) => {
         e.preventDefault();
         const body = String((chatBody && chatBody.value) || "").trim();
+        if (window._chatEdit) {
+          if (!body && !(window._chatEdit && window._chatEdit.hasAttach)) return;
+          if (body.length > 500) {
+            alert("Keep the message to 500 characters or fewer.");
+            return;
+          }
+          await saveChatEdit(body);
+          return;
+        }
         const file = window._chatFile || null;
         if (!body && !file) return;
         if (body.length > 500) {
@@ -3067,6 +3425,7 @@
   }
 
   function render() {
+    closeChatOverlays();
     if (!user) {
       root.innerHTML = loginView();
       bind();
