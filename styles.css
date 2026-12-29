@@ -1819,6 +1819,14 @@ html[data-theme="dark"] .app-log .pill-row { background: #123d24; }
   font-weight: 700;
   font-size: 13px;
 }
+.app-log .dl-head .dl-week { margin: 0; flex: none; }
+.app-log .dl-head .dl-week select {
+  width: auto;
+  min-width: 58px;
+  padding: 5px 6px;
+  font-size: 12px;
+}
+.dl-head .dl-shift { flex: none; }
 .dl-head {
   flex: none;
   margin: 0 14px 8px;
@@ -1826,8 +1834,10 @@ html[data-theme="dark"] .app-log .pill-row { background: #123d24; }
   border-radius: 18px;
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 9px 12px;
+  flex-wrap: nowrap;
+  gap: 6px;
+  padding: 8px 10px;
+  max-width: calc(100% - 28px);
   box-shadow: 0 2px 10px rgba(7, 26, 18, 0.06);
   border: 1px solid #e6ebe8;
 }
@@ -1847,7 +1857,7 @@ html[data-theme="dark"] .app-log .pill-row { background: #123d24; }
 .dl-av.sm { width: 30px; height: 30px; font-size: 10.5px; border: 2px solid #fff; margin-left: -9px; }
 .dl-avs .dl-av.sm:first-child, .dl-online-avs .dl-av.sm:first-child { margin-left: 0; }
 .dl-av.more { background: #6b46c1; }
-.dl-head-copy { flex: 1; min-width: 0; }
+.dl-head-copy { flex: 1 1 110px; min-width: 0; }
 .dl-head-copy b { display: block; font-size: 15.5px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .dl-head-copy span { display: block; font-size: 12.5px; color: #5f6f66; }
 .dl-online-avs { display: none; }
@@ -1940,7 +1950,7 @@ html[data-theme="dark"] .app-log .pill-row { background: #123d24; }
 .dl-retry { color: #b42318; }
 .dl-comp {
   flex: none;
-  padding: 6px 14px calc(92px + env(safe-area-inset-bottom));
+  padding: 6px 14px calc(96px + env(safe-area-inset-bottom));
   background: #f1f3f2;
 }
 .app-log.log-chat .dl-comp {
@@ -2277,6 +2287,14 @@ html[data-theme="dark"] .app-log .pill-row { background: #123d24; }
 .dl-seen-pop button { align-self: flex-end; border: 0; background: #005c2d; color: #f2d21b; border-radius: 10px; padding: 6px 12px; font-weight: 700; }
 .app-log .push-card { margin: 0 14px 8px; padding: 8px 12px; }
 .app-log .push-card span { font-size: 12px; }
+.app-log.log-chat .push-card {
+  margin: 0 14px 6px;
+  padding: 6px 10px;
+  border-radius: 14px;
+  max-width: calc(100% - 28px);
+}
+.app-log.log-chat .push-card span { display: none; }
+.app-log.log-chat .push-card strong { font-size: 13px; }
 .app-log .dl-report { scroll-margin-top: 64px; }
 html[data-theme="dark"] .dl-head,
 html[data-theme="dark"] .dl-nc,

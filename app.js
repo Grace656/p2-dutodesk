@@ -1289,14 +1289,14 @@
       (st.showNight ? '<button type="button" class="' + (st.shift === "night" ? "on" : "") + '" id="shift-night">Night</button>' : "") +
       "</div>";
   }
-  function weekSelectHtml(w) {
-    return '<label class="dl-week"><span class="sr-only">Week</span><select id="desk-week">' +
-      state.weeks.map((x) => '<option value="' + escapeHtml(x.id) + '"' + (x.id === w.id ? " selected" : "") + ">Week " + escapeHtml(String(x.week)) + "</option>").join("") +
+  function weekSelectHtml(w, compact) {
+    return '<label class="dl-week' + (compact ? " compact" : "") + '"><span class="sr-only">Week</span><select id="desk-week">' +
+      state.weeks.map((x) => '<option value="' + escapeHtml(x.id) + '"' + (x.id === w.id ? " selected" : "") + ">" + (compact ? "W" : "Week ") + escapeHtml(String(x.week)) + "</option>").join("") +
       "</select></label>";
   }
   function teamHeadHtml(w, st) {
     const members = orderTeam(st.team);
-    const shown = members.slice(0, 3);
+    const shown = members.slice(0, 2);
     const extra = members.length - shown.length;
     const online = window._deskOnline || [];
     return '<div class="dl-head">' +
@@ -1307,7 +1307,7 @@
       '<div class="dl-head-copy"><b>' + (st.shift === "night" ? "Night" : "Day") + " team · Week " + escapeHtml(String(w.week)) + "</b>" +
       "<span>" + members.length + " member" + (members.length === 1 ? "" : "s") +
       (online.length ? " · " + online.length + " online" : "") + "</span>" +
-      "</div>" + shiftSwitchHtml(st) + "</div>";
+      "</div>" + weekSelectHtml(w, true) + shiftSwitchHtml(st) + "</div>";
   }
   function sundayReportHtml(w, shift, notes) {
     const team = shift === "night" ? w.night : w.day;
@@ -1379,7 +1379,6 @@
       (!noteFormOpen ? '<button type="button" class="dl-fab" id="add-note-fab"><span>+</span>Add note</button>' : "");
     return '<div class="log-page' + (tab === "chat" ? " is-chat" : " is-notes") + '" id="' + (tab === "notes" ? "sec-notes" : "sec-chat") + '">' +
       (st.canChat && tab === "chat" ? '<div class="push-card" id="push-card" hidden><div><strong>Get alerts for new messages</strong><span>Your phone tells you when your team chat has a new message, even when Duty Desk is closed.</span></div><button class="btn small" id="push-on" type="button">Turn on</button></div>' : "") +
-      (tab === "chat" ? weekSelectHtml(w) : "") +
       (locked || (tab === "chat" ? chatPane : notesPane)) +
       '<div class="dl-lightbox" id="attach-view" hidden><button type="button" class="dl-lightbox-x" id="attach-close" aria-label="Close">×</button><img alt="" id="attach-full"></div>' +
       '<div class="dl-seen-pop" id="seen-pop" hidden></div>' +
