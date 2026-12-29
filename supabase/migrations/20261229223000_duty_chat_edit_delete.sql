@@ -216,7 +216,6 @@ declare
   v_username text;
   v_role text;
   v_row public.duty_chat;
-  v_path text;
 begin
   if v_uid is null then
     raise exception 'You must be signed in.' using errcode = '42501';
@@ -240,11 +239,9 @@ begin
     return v_row;
   end if;
   if v_row.author_username is distinct from v_username
-     and v_role not in ('admin', 'superadmin') then
+     and coalesce(v_role, '') not in ('admin', 'superadmin') then
     raise exception 'You can only delete your own message.' using errcode = '42501';
   end if;
-
-  v_path := v_row.attachment_path;
 
   update public.duty_chat
   set body = '',
@@ -256,12 +253,6 @@ begin
       deleted_by = v_uid
   where id = p_id
   returning * into v_row;
-
-  if v_path is not null then
-    delete from storage.objects
-    where bucket_id = 'duty-attachments'
-      and name = v_path;
-  end if;
 
   return v_row;
 end;
