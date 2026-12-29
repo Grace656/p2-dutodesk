@@ -16,7 +16,7 @@ This is a static website (no build step). Sign-in, data, alerts and password res
 - `supabase/functions/broadcast/index.ts`: admin broadcasts and “Send me a test”. Deploy as `broadcast` with `verify_jwt = true`. Copy the same VAPID secrets used by `super-action`.
 - `supabase-config.js`: the Supabase project address and public key. The public key is meant to be in the website. Never put the `service_role` key anywhere in this folder.
 - `supabase/functions/super-action`: the Edge Function for password resets and message alerts. Secrets stay in the Supabase dashboard, not in this folder.
-- `supabase/migrations`: database checks for field lengths and the staff / push RPCs.
+- `supabase/migrations`: database checks for field lengths, the staff / push RPCs, and the Duty log Seen / attachment migration (apply after review).
 - `badge.jpg`, `campus.jpg`, `leadership.jpg`, `log-bg.jpg`, `favicon.ico`: pictures.
 
 ## If the website address ever changes
