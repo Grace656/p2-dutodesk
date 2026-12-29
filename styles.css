@@ -2307,6 +2307,220 @@ html[data-theme="dark"] .app-log .desk-sheet { background: #0b1c14; }
 html[data-theme="dark"] .dl-grp.them .dl-b { background: #123d24; color: #fff; border-color: #244933; }
 html[data-theme="dark"] .dl-nhead h2, html[data-theme="dark"] .dl-nc p { color: #fff; }
 
+/* Duty log: long-press edit / copy / delete */
+.edited-tag { font-style: italic; color: #7b8880; }
+.dl-b.deleted {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-style: italic;
+  background: #e4e8e6 !important;
+  color: #6b7870 !important;
+  border: 1px solid #d5dcd8 !important;
+  box-shadow: none !important;
+}
+.dl-grp.me .dl-b.deleted { border-bottom-right-radius: 6px; }
+.dl-grp.them .dl-b.deleted { border-bottom-left-radius: 6px; }
+.dl-b.deleted .ban { width: 15px; height: 15px; flex: none; }
+.dl-grp.editing-src .dl-b,
+.dl-grp.lp-target .dl-b,
+.dl-grp.del-target .dl-b {
+  box-shadow: 0 0 0 2px #f2d21b, 0 2px 6px rgba(0, 92, 45, 0.18);
+}
+.dl-grp.lp-target .dl-b,
+.dl-grp.lp-target .dl-st,
+.dl-grp.lp-target .dl-av,
+.dl-grp.lp-target .dl-thumb,
+.dl-grp.lp-target .dl-file { visibility: hidden; }
+.chat-scrim {
+  position: fixed;
+  inset: 0;
+  background: rgba(7, 26, 18, 0.55);
+  z-index: 40;
+}
+.chat-scrim.soft { background: rgba(7, 26, 18, 0.45); }
+.lp-layer {
+  position: fixed;
+  z-index: 41;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-width: calc(100vw - 24px);
+}
+.lp-layer.me { align-items: flex-end; }
+.lp-layer.them { align-items: flex-start; }
+.lp-msg { display: flex; align-items: flex-end; gap: 8px; }
+.lp-layer.me .lp-msg { flex-direction: row-reverse; }
+.lp-msg .dl-b {
+  max-width: 250px;
+  box-shadow: 0 0 0 3px #f2d21b, 0 10px 26px rgba(0, 0, 0, 0.35);
+}
+.lp-layer.me .lp-msg .dl-b {
+  background: #005c2d;
+  color: #fff;
+  border-bottom-right-radius: 6px;
+}
+.lp-layer.them .lp-msg .dl-b {
+  background: #fff;
+  color: #1b2721;
+  border: 1px solid #e4e9e6;
+  border-bottom-left-radius: 6px;
+}
+.lp-menu {
+  width: 250px;
+  background: #fff;
+  border-radius: 16px;
+  overflow: hidden;
+  box-shadow: 0 14px 34px rgba(0, 0, 0, 0.3);
+}
+.lp-layer.me .lp-menu { margin-right: 38px; }
+.lp-layer.them .lp-menu { margin-left: 38px; }
+.lp-item {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  width: 100%;
+  border: 0;
+  background: #fff;
+  padding: 13px 16px;
+  font-family: var(--body);
+  font-size: 15.5px;
+  font-weight: 500;
+  color: #1b2721;
+  text-align: left;
+  border-bottom: 1px solid #eef1ef;
+}
+.lp-item svg { width: 20px; height: 20px; color: #005c2d; flex: none; }
+.lp-item.danger, .lp-item.danger svg { color: #c62828; }
+.lp-hint {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 14px;
+  background: #fff8d1;
+  color: #6a5600;
+  font-family: var(--body);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.3;
+}
+.lp-hint svg { width: 15px; height: 15px; flex: none; }
+.edit-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0 0 6px;
+  padding: 8px 8px 8px 12px;
+  background: #fff;
+  border: 1px solid #dfe5e1;
+  border-left: 4px solid #005c2d;
+  border-radius: 14px;
+  box-shadow: 0 2px 8px rgba(7, 26, 18, 0.05);
+}
+.edit-ico {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background: #e3f1e8;
+  color: #005c2d;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+}
+.edit-ico svg { width: 16px; height: 16px; }
+.edit-copy { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.edit-copy b { font-size: 13px; color: #005c2d; font-weight: 700; }
+.edit-copy span {
+  font-size: 13px;
+  color: #5f6f66;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.edit-x {
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  border: 0;
+  background: #eef2ef;
+  color: #4b5a52;
+  font-size: 15px;
+  flex: none;
+}
+.dl-send.save svg { margin-left: 0; width: 19px; height: 19px; }
+.dl-comp.is-editing .dl-clip { display: none; }
+.del-sheet {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 42;
+  background: #fff;
+  border-radius: 24px 24px 0 0;
+  padding: 8px 18px calc(16px + env(safe-area-inset-bottom));
+  box-shadow: 0 -12px 30px rgba(0, 0, 0, 0.25);
+  font-family: var(--body);
+}
+.del-sheet .grab {
+  width: 40px;
+  height: 4px;
+  border-radius: 2px;
+  background: #d5dcd8;
+  margin: 0 auto 12px;
+}
+.del-sheet h3 {
+  margin: 0 0 2px;
+  font-family: var(--display);
+  font-weight: 600;
+  font-size: 19px;
+  color: #122018;
+}
+.del-opt {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  width: 100%;
+  border: 0;
+  background: #f4f6f5;
+  border-radius: 14px;
+  padding: 12px 16px;
+  margin-top: 7px;
+  font-size: 16px;
+  font-weight: 500;
+  color: #1b2721;
+  text-align: left;
+}
+.del-opt svg { width: 20px; height: 20px; color: #005c2d; flex: none; }
+.del-opt.red { color: #c62828; background: #fdecea; }
+.del-opt.red svg { color: #c62828; }
+.del-opt.cancel {
+  justify-content: center;
+  background: #fff;
+  border: 1px solid #cfd8d3;
+  color: #1f3a2a;
+  font-weight: 700;
+}
+.del-note {
+  margin: 8px 4px 0;
+  font-size: 12px;
+  color: #5f6f66;
+  text-align: center;
+  line-height: 1.35;
+}
+html[data-theme="dark"] .lp-menu,
+html[data-theme="dark"] .lp-item,
+html[data-theme="dark"] .edit-bar,
+html[data-theme="dark"] .del-sheet { background: #123d24; color: #fff; }
+html[data-theme="dark"] .lp-item { color: #fff; border-bottom-color: #244933; }
+html[data-theme="dark"] .lp-layer.them .lp-msg .dl-b { background: #123d24; color: #fff; border-color: #244933; }
+html[data-theme="dark"] .edit-copy span,
+html[data-theme="dark"] .del-note { color: #d5e6dc; }
+html[data-theme="dark"] .del-sheet h3 { color: #fff; }
+html[data-theme="dark"] .del-opt { background: #0d2818; color: #fff; }
+html[data-theme="dark"] .del-opt.cancel { background: #123d24; border-color: #3a6a4d; color: #fff; }
+html[data-theme="dark"] .dl-b.deleted { background: #0d2818 !important; color: #d5e6dc !important; border-color: #244933 !important; }
+
 @media print {
   .app-log .dl-nhead, .app-log .dl-form, .app-log .dl-fab, .app-log .dl-compile,
   .app-log .dl-dayh, .app-log .dl-tl, .app-log .dl-head, .app-log .dl-msgs,
