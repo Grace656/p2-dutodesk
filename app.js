@@ -142,7 +142,11 @@
     if (perm !== "granted") return "denied";
     const reg = await navigator.serviceWorker.ready;
     let sub = await reg.pushManager.getSubscription();
-    if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64ToBytes(VAPID_PUBLIC_KEY) });
+    try {
+      if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64ToBytes(VAPID_PUBLIC_KEY) });
+    } catch (e) {
+      return "unsupported";
+    }
     const ok = await pushSave(sub);
     if (!ok) {
       try { await sub.unsubscribe(); } catch (e) {}
@@ -225,7 +229,10 @@
   async function paintPush() {
     if (!document.getElementById("push-btn") && !document.getElementById("push-card") && !document.getElementById("sec-alerts")) return;
     if (window._pushState) paintPushNow(window._pushState);
-    try { window._pushState = await pushState(); } catch (e) { window._pushState = "unsupported"; }
+    try {
+      const live = await pushState();
+      window._pushState = (window._pushState === "unsupported" && live === "off") ? "unsupported" : live;
+    } catch (e) { window._pushState = "unsupported"; }
     paintPushNow(window._pushState);
   }
   async function togglePush(turnOn) {
@@ -235,7 +242,7 @@
       else { await pushDisable(); st = "off"; }
     } catch (e) { st = "error"; }
     if (st === "error") alert("Could not change message alerts. Check your data connection and try again.");
-    window._pushState = st === "on" ? "on" : st === "denied" ? "denied" : st === "install" ? "install" : "off";
+    window._pushState = st === "on" ? "on" : st === "denied" ? "denied" : st === "install" ? "install" : st === "unsupported" ? "unsupported" : "off";
     paintPush();
   }
   async function showLocalNotice(title, body) {
@@ -1983,7 +1990,12 @@
     const tabFab = document.getElementById("tab-fab");
     if (tabFab) tabFab.onclick = () => { go("/news"); };
     const alertEnable = document.getElementById("alert-enable");
-    if (alertEnable) alertEnable.onclick = () => togglePush(true);
+    if (alertEnable) alertEnable.onclick = async () => {
+      await togglePush(true);
+      const note = document.getElementById("alert-note");
+      const st = window._pushState;
+      if (note && st !== "on") note.textContent = ALERT_STATUS[st] || "Could not turn alerts on for this phone.";
+    };
     const alertTest = document.getElementById("alert-test");
     if (alertTest) alertTest.onclick = () => sendTestAlert();
     const broadcastForm = document.getElementById("broadcast-form");
@@ -2010,8 +2022,9 @@
           try {
             if (res.error && res.error.context) {
               const j = await res.error.context.json();
-              if (j && j.error) text = j.error;
-            } else if (res.data && res.data.error) text = res.data.error;
+              const raw = String((j && (j.error || j.message)) || "");
+              if (raw && !/not found|404|failed to send/i.test(raw)) text = raw;
+            } else if (res.data && res.data.error && !/not found/i.test(res.data.error)) text = res.data.error;
           } catch (ex) {}
           if (err) err.textContent = text;
           return;
