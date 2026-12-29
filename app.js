@@ -1311,8 +1311,15 @@
     if (path === "/calendar") return [{ id: "sec-month", label: "Month" }, { id: "sec-agenda", label: "Agenda" }];
     if (path === "/log") return [{ id: "sec-chat", label: "Chat" }, { id: "sec-notes", label: "Notes" }];
     if (path === "/news") return isEditor(user)
-      ? [{ id: "sec-inbox", label: "Announcements" }, { id: "sec-compose", label: "Broadcast" }, { id: "sec-alerts", label: "Phone alerts" }]
-      : [{ id: "sec-inbox", label: "Announcements" }, { id: "sec-alerts", label: "Phone alerts" }];
+      ? [
+        { id: "sec-inbox", label: "Announcements", hint: "Messages from admins", icon: ICON.bell },
+        { id: "sec-compose", label: "Broadcast", hint: "Send to all staff", icon: ICON.message },
+        { id: "sec-alerts", label: "Phone alerts", hint: "Turn on notifications", icon: ICON.bell }
+      ]
+      : [
+        { id: "sec-inbox", label: "Announcements", hint: "Messages from admins", icon: ICON.bell },
+        { id: "sec-alerts", label: "Phone alerts", hint: "Turn on notifications", icon: ICON.bell }
+      ];
     if (path === "/admin") return [{ id: "sec-enter", label: "Enter duty" }, { id: "sec-scan", label: "Scan" }];
     if (path === "/control") return [{ id: "sec-staff", label: "Staff" }, { id: "sec-data", label: "Data" }];
     return [{ id: "sec-overview", label: "My duty" }, { id: "sec-weeks", label: "My weeks" }, { id: "sec-cal", label: "Calendar" }];
@@ -1445,8 +1452,8 @@
         "</nav>" +
         '<p class="menu-motto">' + escapeHtml(SCHOOL.motto) + "</p>" +
         "</aside>" : "") +
-      '<div class="desk-scroll" id="desk-scroll"><div class="desk-spacer" aria-hidden="true"></div><div class="desk-sheet">' +
-      '<div class="pill-row" id="pill-row">' + pills.map((p, i) => '<button type="button" class="pill' + (i === 0 ? " active" : "") + '" data-sec="' + p.id + '">' + escapeHtml(p.label) + "</button>").join("") + "</div>" +
+      '<div class="desk-sheet"><div class="desk-scroll" id="desk-scroll">' +
+      '<div class="pill-row" id="pill-row">' + pills.map((p, i) => '<button type="button" class="pill' + (p.hint ? " pill-help" : "") + (i === 0 ? " active" : "") + '" data-sec="' + p.id + '">' + (p.icon ? '<span class="pill-icon">' + p.icon + "</span>" : "") + '<span class="pill-copy"><span class="pill-label">' + escapeHtml(p.label) + "</span>" + (p.hint ? '<span class="pill-hint">' + escapeHtml(p.hint) + "</span>" : "") + "</span></button>").join("") + "</div>" +
       '<main class="page">' + (window._cloudMsg ? '<div class="cloud-banner' + (window._cloudKind === "warn" ? " warn" : "") + '" role="status">' + escapeHtml(window._cloudMsg) + (isEditor(user) && window._cloudEmpty ? '<div class="btn-row"><button class="btn" type="button" id="publish-rota">Publish this rota</button></div>' : "") + "</div>" : "") + inner + "</main>" +
       "</div></div>" +
       '<nav class="tabbar">' +
@@ -1988,7 +1995,11 @@
     const bellBtn = document.getElementById("bell-btn");
     if (bellBtn) bellBtn.onclick = () => { go("/news"); };
     const tabFab = document.getElementById("tab-fab");
-    if (tabFab) tabFab.onclick = () => { go("/news"); };
+    if (tabFab) tabFab.onclick = () => {
+      if (isEditor(user)) window._newsFocus = "sec-compose";
+      if (route() === "/news") render();
+      else go("/news");
+    };
     const alertEnable = document.getElementById("alert-enable");
     if (alertEnable) alertEnable.onclick = async () => {
       await togglePush(true);
@@ -2514,7 +2525,6 @@
 
   function bindDeskMotion() {
     const scroller = document.getElementById("desk-scroll");
-    const hero = document.getElementById("desk-hero");
     const carousel = document.getElementById("hero-carousel");
     const dotsEl = document.getElementById("hero-dots");
     const dots = dotsEl;
@@ -2528,13 +2538,7 @@
       ticking = false;
       const y = scroller.scrollTop;
       window._deskScrollTop = y;
-      if (!reduce) {
-        const shift = "translate3d(0," + Math.round(y * -0.42) + "px,0)";
-        const fade = String(Math.max(0.28, 1 - y / 340));
-        if (carousel) { carousel.style.transform = shift; carousel.style.opacity = fade; }
-        if (dotsEl) { dotsEl.style.transform = shift; dotsEl.style.opacity = fade; }
-      }
-      if (pills) pills.classList.toggle("is-stuck", y > 12);
+      if (pills) pills.classList.toggle("is-stuck", y > 8);
     };
     scroller.addEventListener("scroll", () => {
       if (!ticking) { ticking = true; requestAnimationFrame(paint); }
@@ -2556,6 +2560,15 @@
         dots.querySelectorAll("i").forEach((d, n) => d.classList.toggle("on", n === i));
       };
       carousel.addEventListener("scroll", () => { requestAnimationFrame(paintDots); }, { passive: true });
+    }
+    if (window._newsFocus) {
+      const focusId = window._newsFocus;
+      window._newsFocus = "";
+      const target = document.getElementById(focusId);
+      if (target) target.scrollIntoView({ behavior: reduce ? "auto" : "smooth", block: "start" });
+      if (pills) {
+        pills.querySelectorAll(".pill").forEach((p) => p.classList.toggle("active", p.dataset.sec === focusId));
+      }
     }
   }
 
