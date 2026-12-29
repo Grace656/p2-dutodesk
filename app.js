@@ -225,9 +225,29 @@
     if (authUser.user_metadata && authUser.user_metadata.must_change_password === true) sessionStorage.setItem(MUST_KEY, "1");
     else sessionStorage.removeItem(MUST_KEY);
     await pullCloud();
-    if (isEditor(user)) await pushCloud().catch(function () {});
+    await pullStaff();
     go("/");
     render();
+  }
+
+  function loginErrorText(error) {
+    const msg = String((error && error.message) || "").toLowerCase();
+    const name = String((error && error.name) || "");
+    const status = Number((error && (error.status || error.statusCode)) || 0);
+    if (!error) return "Those details were not accepted. See the duty office if you have forgotten your password.";
+    if (name === "AuthRetryableFetchError" || status === 0 || status >= 500 || msg.indexOf("failed to fetch") !== -1 || msg.indexOf("network") !== -1 || msg.indexOf("fetch") !== -1) {
+      return "Could not reach the school server. Check your data connection and try again.";
+    }
+    if (status === 429 || msg.indexOf("rate") !== -1 || msg.indexOf("too many") !== -1) {
+      return "Too many tries. Wait a minute and try again.";
+    }
+    if (msg.indexOf("email not confirmed") !== -1 || msg.indexOf("banned") !== -1) {
+      return "This account cannot sign in right now. See the duty office.";
+    }
+    if (msg.indexOf("invalid login") !== -1 || msg.indexOf("invalid credentials") !== -1 || status === 400) {
+      return "Those details were not accepted. See the duty office if you have forgotten your password.";
+    }
+    return "Could not sign in. Check your data connection and try again.";
   }
 
   // ---------- fingerprint sign-in (passkeys: the phone checks your fingerprint or screen lock) ----------
@@ -243,12 +263,18 @@
   function fpErrorText(err) {
     const code = String((err && (err.code || err.error_code)) || "");
     const name = String((err && err.name) || "");
-    const msg = String((err && err.message) || "").toLowerCase();
-    if (name === "NotAllowedError" || name === "AbortError" || msg.indexOf("cancel") !== -1 || msg.indexOf("not allowed") !== -1 || msg.indexOf("timed out") !== -1) return ""; // the person backed out
-    if (code === "passkey_disabled" || msg.indexOf("passkey_disabled") !== -1) return "Fingerprint sign-in is not switched on at the school yet. Ask the developer.";
-    if (code === "webauthn_credential_not_found") return "Your fingerprint sign-in is no longer valid. Sign in with your password.";
-    if (code === "too_many_passkeys") return "This account already has the most fingerprint phones allowed. Ask the duty office to reset it.";
-    if (code === "email_not_confirmed" || code === "user_banned") return "This account cannot sign in right now. See the duty office.";
+    const msg = String((err && err.message) || "");
+    const all = (code + " " + name + " " + msg).toLowerCase();
+    if (name === "SecurityError" || all.indexOf("relying party") !== -1 || all.indexOf("rp id") !== -1 || all.indexOf("registrable") !== -1 || all.indexOf("webauthn_verification_failed") !== -1 || all.indexOf("invalid_rp") !== -1) {
+      return "The school's fingerprint setting does not match this website address. Ask the developer to check Authentication → Passkeys in Supabase.";
+    }
+    if (name === "NotAllowedError" || name === "AbortError" || all.indexOf("cancel") !== -1 || all.indexOf("not allowed") !== -1 || all.indexOf("timed out") !== -1) return ""; // the person backed out
+    if (all.indexOf("passkey_disabled") !== -1) return "Fingerprint sign-in is not switched on at the school yet. Ask the developer.";
+    if (all.indexOf("webauthn_credential_not_found") !== -1) return "Your fingerprint sign-in is no longer valid. Sign in with your password.";
+    if (all.indexOf("too_many_passkeys") !== -1) return "This account already has the most fingerprint phones allowed. Ask the duty office to reset it.";
+    if (all.indexOf("email_not_confirmed") !== -1 || all.indexOf("user_banned") !== -1) return "This account cannot sign in right now. See the duty office.";
+    if (name === "NotSupportedError" || all.indexOf("not supported") !== -1) return "This phone or browser does not support fingerprint sign-in.";
+    try { console.error("fingerprint error:", err); } catch (e) {}
     return "Fingerprint sign-in did not work. Sign in with your password.";
   }
   async function fpDisable() {
@@ -323,7 +349,7 @@
         '<h2 class="lg-title">' + ICON.finger.replace('width="20" height="20"', 'width="34" height="34"') + "<span>Fingerprint</span></h2>" +
         '<p class="lg-intro">Next time, open Duty Desk and use your fingerprint instead of typing. Your fingerprint never leaves your phone.</p>' +
         '<div class="lg-field"><label class="lg-label" for="fp-pass">' + lock(22) + "<span>Your password</span></label>" +
-        '<div class="lg-input">' + lock(22) + '<input type="password" id="fp-pass" autocomplete="current-password" autocapitalize="none" spellcheck="false"></div></div>' +
+        '<div class="lg-input">' + lock(22) + '<input type="text" id="fp-pass" class="mask" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false"></div></div>' +
         '<p class="pw-note">We ask for it once to confirm it is you. Anyone whose fingerprint is saved on this phone will be able to sign in as you, so keep only your own on it.</p>' +
         '<p class="error lg-error" id="fp-error" role="alert"></p>' +
         '<button class="lg-submit" type="submit" id="fp-submit"><span class="lg-submit-label">Turn on fingerprint</span></button>' +
@@ -338,6 +364,13 @@
     const btn = document.getElementById("fp-submit");
     let verified = false; // password already confirmed on this screen, so a retry only needs the fingerprint
     document.getElementById("fp-cancel").onclick = () => { window._fpView = false; render(); };
+    function turnedOn(passkeyId) {
+      localStorage.setItem(FP_KEY, "on");
+      if (passkeyId) localStorage.setItem(FP_ID_KEY, passkeyId);
+      window._fpAuto = true;
+      form.innerHTML = '<h2 class="lg-title"><span>Fingerprint is on</span></h2><p class="lg-intro lg-ok">Next time, open Duty Desk and tap <b>Sign in with fingerprint</b>. If your phone asks for your screen lock instead, that works the same way.</p><button class="lg-submit" type="button" id="fp-done"><span class="lg-submit-label">Done</span></button>';
+      document.getElementById("fp-done").onclick = () => { window._fpView = false; go("/"); render(); };
+    }
     form.onsubmit = async (e) => {
       e.preventDefault();
       err.textContent = "";
@@ -356,17 +389,15 @@
           verified = true;
         }
         const res = await sb.auth.registerPasskey();
-        if (res.error && res.error.code !== "webauthn_credential_exists") {
+        const already = res.error && (res.error.code === "webauthn_credential_exists" || res.error.name === "InvalidStateError");
+        if (res.error && !already) {
           const t = fpErrorText(res.error);
           err.textContent = t || "Fingerprint sign-in was not turned on. Tap Turn on fingerprint to try again.";
           return;
         }
-        localStorage.setItem(FP_KEY, "on");
-        if (res.data && res.data.id) localStorage.setItem(FP_ID_KEY, res.data.id);
-        window._fpAuto = true;
-        form.innerHTML = '<h2 class="lg-title"><span>Fingerprint is on</span></h2><p class="lg-intro lg-ok">Next time, open Duty Desk and tap <b>Sign in with fingerprint</b>. If your phone asks for your screen lock instead, that works the same way.</p><button class="lg-submit" type="button" id="fp-done"><span class="lg-submit-label">Done</span></button>';
-        document.getElementById("fp-done").onclick = () => { window._fpView = false; go("/"); render(); };
+        turnedOn(res.data && res.data.id);
       } catch (ex) {
+        if (ex && ex.name === "InvalidStateError") { turnedOn(null); return; }
         const t = fpErrorText(ex);
         err.textContent = t || "Fingerprint sign-in was not turned on. Tap Turn on fingerprint to try again.";
       } finally {
@@ -381,17 +412,70 @@
     const s = String(cloudId || "");
     return s.includes("::") ? s.slice(s.indexOf("::") + 2) : s;
   }
+  function cloudErrorText(error, fallback) {
+    const msg = String((error && error.message) || "").toLowerCase();
+    if (!error) return fallback;
+    if (msg.indexOf("failed to fetch") !== -1 || msg.indexOf("network") !== -1) {
+      return "Could not reach the school server. Check your data connection and try again.";
+    }
+    if (msg.indexOf("row-level security") !== -1 || msg.indexOf("permission") !== -1 || msg.indexOf("not allowed") !== -1) {
+      return "The school server refused that change. Sign in as an admin and try again.";
+    }
+    return fallback + (error.message ? " (" + error.message + ")" : "");
+  }
+  function rememberCloudSnap(termId, weekIds, planIds) {
+    window._cloudSnap = window._cloudSnap || {};
+    window._cloudSnap[termId] = { weeks: weekIds.slice(), planner: planIds.slice() };
+  }
+  async function pullStaff() {
+    const sb = sbClient();
+    if (!sb) return false;
+    const { data, error } = await sb.from("staff_profiles").select("id, username, full_name, role, title").order("full_name");
+    if (error || !data || !data.length) {
+      if (error) window._cloudMsg = cloudErrorText(error, "Could not load the staff list from the school server.");
+      return false;
+    }
+    state.staff = applyEditorStaff(data.map((p) => ({
+      id: String(p.username || "").toLowerCase(),
+      name: p.full_name || p.username,
+      username: String(p.username || "").toLowerCase(),
+      role: p.role || "teacher",
+      title: p.title || "Staff",
+      authId: p.id
+    })));
+    saveState(state);
+    return true;
+  }
   async function pullCloud() {
     const sb = sbClient();
     if (!sb) return false;
     const { data: terms, error } = await sb.from("terms").select("*");
-    if (error || !terms || !terms.length) return false;
-    const { data: weeks } = await sb.from("weeks").select("*");
-    const { data: events } = await sb.from("planner").select("*");
+    if (error) {
+      window._cloudMsg = cloudErrorText(error, "Could not download the latest rota. Showing the copy on this phone.");
+      window._cloudKind = "warn";
+      return false;
+    }
+    if (!terms || !terms.length) {
+      window._cloudEmpty = true;
+      window._cloudMsg = isEditor(user) ? "The school copy of the rota is empty. Review the sheet on this phone, then publish it." : "";
+      window._cloudKind = "warn";
+      return false;
+    }
+    const weeksRes = await sb.from("weeks").select("*");
+    const planRes = await sb.from("planner").select("*");
+    if (weeksRes.error || planRes.error) {
+      window._cloudMsg = cloudErrorText(weeksRes.error || planRes.error, "Could not download the latest rota. Showing the copy on this phone.");
+      window._cloudKind = "warn";
+      return false;
+    }
+    const weeks = weeksRes.data || [];
+    const events = planRes.data || [];
+    window._cloudEmpty = weeks.length === 0 && events.length === 0;
     const mapped = terms.map((t) => {
-      const tw = (weeks || []).filter((w) => w.term_id === t.id).sort((a, b) => a.week - b.week);
-      const tp = (events || []).filter((p) => p.term_id === t.id);
+      const tw = weeks.filter((w) => w.term_id === t.id).sort((a, b) => a.week - b.week);
+      const tp = events.filter((p) => p.term_id === t.id);
       const seed = t.id === "2026-T3" ? seedTerm() : null;
+      rememberCloudSnap(t.id, tw.map((w) => w.id), tp.map((p) => p.id));
       return {
         id: t.id,
         year: t.year,
@@ -418,16 +502,22 @@
     if (!mapped.some((t) => t.id === state.activeTermId)) state.activeTermId = mapped[0].id;
     syncTermMirror();
     saveState(state);
+    if (window._cloudEmpty && isEditor(user)) {
+      window._cloudMsg = "The school copy of this term is empty. The official sheet is on this phone only until you publish it.";
+      window._cloudKind = "warn";
+    } else if (window._cloudKind !== "ok") {
+      window._cloudMsg = "";
+    }
     return true;
   }
   async function pushCloud() {
-    if (!isEditor(user)) return;
+    if (!isEditor(user)) throw new Error("Only an admin can save the rota.");
     const sb = sbClient();
-    if (!sb) return;
+    if (!sb) throw new Error("The school server could not be reached.");
     const t = activeTerm();
-    if (!t) return;
-    await sb.from("terms").upsert({ id: t.id, year: Number(t.year), term: Number(t.term), label: t.label });
-    await sb.from("weeks").delete().eq("term_id", t.id);
+    if (!t) throw new Error("No term is open.");
+    const termRes = await sb.from("terms").upsert({ id: t.id, year: Number(t.year), term: Number(t.term), label: t.label });
+    if (termRes.error) throw new Error(cloudErrorText(termRes.error, "Could not save the term."));
     const weekRows = (t.weeks || []).map((w) => ({
       id: cloudWeekId(t.id, w.id),
       term_id: t.id,
@@ -438,8 +528,10 @@
       day_names: w.day || [],
       night_names: w.night || []
     }));
-    if (weekRows.length) await sb.from("weeks").insert(weekRows);
-    await sb.from("planner").delete().eq("term_id", t.id);
+    if (weekRows.length) {
+      const weekRes = await sb.from("weeks").upsert(weekRows);
+      if (weekRes.error) throw new Error(cloudErrorText(weekRes.error, "Could not save the duty weeks."));
+    }
     const planRows = (t.planner || []).map((p) => ({
       id: cloudWeekId(t.id, p.id),
       term_id: t.id,
@@ -447,14 +539,34 @@
       title: p.title,
       kind: p.kind || "academic"
     }));
-    if (planRows.length) await sb.from("planner").insert(planRows);
+    if (planRows.length) {
+      const planRes = await sb.from("planner").upsert(planRows);
+      if (planRes.error) throw new Error(cloudErrorText(planRes.error, "Could not save the planner."));
+    }
+    const snap = (window._cloudSnap && window._cloudSnap[t.id]) || { weeks: [], planner: [] };
+    const keepWeeks = new Set(weekRows.map((w) => w.id));
+    const keepPlans = new Set(planRows.map((p) => p.id));
+    const dropWeeks = (snap.weeks || []).filter((id) => !keepWeeks.has(id));
+    const dropPlans = (snap.planner || []).filter((id) => !keepPlans.has(id));
+    if (dropWeeks.length) {
+      const delW = await sb.from("weeks").delete().in("id", dropWeeks);
+      if (delW.error) throw new Error(cloudErrorText(delW.error, "Could not remove old duty weeks."));
+    }
+    if (dropPlans.length) {
+      const delP = await sb.from("planner").delete().in("id", dropPlans);
+      if (delP.error) throw new Error(cloudErrorText(delP.error, "Could not remove old planner items."));
+    }
+    rememberCloudSnap(t.id, weekRows.map((w) => w.id), planRows.map((p) => p.id));
+    window._cloudEmpty = false;
+    window._cloudMsg = "Saved to the school copy.";
+    window._cloudKind = "ok";
   }
 
   let state = loadState();
   let user = null;
   try { user = JSON.parse(sessionStorage.getItem(SESSION) || "null"); } catch { user = null; }
 
-  function persist() {
+  function persistLocal() {
     const t = activeTerm();
     if (t) {
       if (state.weeks) t.weeks = state.weeks;
@@ -462,8 +574,16 @@
     }
     syncTermMirror();
     state = saveState(state);
-    pushCloud().catch(function () {});
     render();
+  }
+  function persist() {
+    persistLocal();
+    if (!isEditor(user)) return;
+    pushCloud().then(function () { render(); }).catch(function (err) {
+      window._cloudMsg = (err && err.message) || "Could not save the rota to the school server. The copy on this phone is kept.";
+      window._cloudKind = "warn";
+      render();
+    });
   }
   function isEditor(u) {
     if (!u) return false;
@@ -515,7 +635,7 @@
     window._weekId = null;
     window._cal = null;
     syncTermMirror();
-    persist();
+    persistLocal();
   }
   function prettyRange(start, end) {
     if (!start || !end) return "";
@@ -572,6 +692,74 @@
     });
     flush();
     return built;
+  }
+  function parsePlannerText(text) {
+    const months = { january: 1, february: 2, march: 3, april: 4, may: 5, june: 6, july: 7, august: 8, september: 9, october: 10, november: 11, december: 12 };
+    const lines = String(text || "").split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+    const out = [];
+    lines.forEach((line) => {
+      let date = "";
+      let title = line;
+      const iso = line.match(/(\d{4}-\d{2}-\d{2})/);
+      const dmy = line.match(/(\d{1,2})(?:st|nd|rd|th)?\s+([A-Za-z]+)\s+(\d{4})/);
+      if (iso) {
+        date = iso[1];
+        title = line.replace(iso[1], " ").replace(/^[\s|:.\-–]+|[\s|:.\-–]+$/g, "").trim();
+      } else if (dmy && months[dmy[2].toLowerCase()]) {
+        date = dmy[3] + "-" + pad(months[dmy[2].toLowerCase()]) + "-" + pad(Number(dmy[1]));
+        title = line.replace(dmy[0], " ").replace(/^[\s|:.\-–]+|[\s|:.\-–]+$/g, "").trim();
+      }
+      if (date && title) out.push({ id: "p" + Date.now() + "-" + out.length, date: date, title: title, kind: "academic" });
+    });
+    return out;
+  }
+  function draftRotaHtml() {
+    const draft = window._rotaDraft;
+    if (!draft || !draft.length) return "";
+    return '<div class="scan-draft" id="rota-draft"><h3>Check the weeks before saving</h3><p class="hint">Correct any names or dates, then save. Nothing is published until you confirm.</p>' +
+      draft.map((w, i) => '<div class="draft-week" data-i="' + i + '"><label>Week ' + escapeHtml(String(w.week)) + ' start</label><input type="date" class="draft-start" value="' + escapeHtml(w.start || "") + '"><label>End</label><input type="date" class="draft-end" value="' + escapeHtml(w.end || "") + '"><label>Day duty</label><textarea class="draft-day" rows="2">' + escapeHtml((w.day || []).join(", ")) + '</textarea><label>Night duty</label><textarea class="draft-night" rows="2">' + escapeHtml((w.night || []).join(", ")) + "</textarea></div>").join("") +
+      '<div class="btn-row"><button class="btn" type="button" id="rota-draft-save">Save these weeks</button><button class="btn ghost" type="button" id="rota-draft-cancel">Discard</button></div></div>';
+  }
+  function draftPlannerHtml() {
+    const draft = window._planDraft;
+    if (!draft || !draft.length) return "";
+    return '<div class="scan-draft" id="plan-draft"><h3>Check the planner before saving</h3><p class="hint">Correct any dates or titles, then save.</p>' +
+      draft.map((p, i) => '<div class="draft-week" data-i="' + i + '"><label>Date</label><input type="date" class="draft-date" value="' + escapeHtml(p.date || "") + '"><label>Activity</label><input class="draft-title" value="' + escapeHtml(p.title || "") + '"></div>').join("") +
+      '<div class="btn-row"><button class="btn" type="button" id="plan-draft-save">Save these activities</button><button class="btn ghost" type="button" id="plan-draft-cancel">Discard</button></div></div>';
+  }
+  function readDraftRota() {
+    return Array.prototype.map.call(document.querySelectorAll("#rota-draft .draft-week"), (row, i) => {
+      const start = (row.querySelector(".draft-start") || {}).value || "";
+      const end = (row.querySelector(".draft-end") || {}).value || "";
+      const split = (sel) => String((row.querySelector(sel) || {}).value || "").split(/[,;]+/).map((s) => s.trim()).filter(Boolean);
+      return { id: (window._rotaDraft[i] && window._rotaDraft[i].id) || ("w" + Date.now() + "-" + i), week: i + 1, start: start, end: end, label: start && end ? prettyRange(start, end) : ("Week " + (i + 1)), day: split(".draft-day"), night: split(".draft-night") };
+    });
+  }
+  function readDraftPlanner() {
+    return Array.prototype.map.call(document.querySelectorAll("#plan-draft .draft-week"), (row, i) => ({
+      id: (window._planDraft[i] && window._planDraft[i].id) || ("p" + Date.now() + "-" + i),
+      date: (row.querySelector(".draft-date") || {}).value || "",
+      title: String((row.querySelector(".draft-title") || {}).value || "").trim(),
+      kind: (window._planDraft[i] && window._planDraft[i].kind) || "academic"
+    })).filter((p) => p.date && p.title);
+  }
+  function bindPhotoInputs(fileIds, previewId, storeKey) {
+    fileIds.forEach((id) => {
+      const input = document.getElementById(id);
+      if (!input) return;
+      input.onchange = () => {
+        const file = input.files && input.files[0];
+        if (!file) return;
+        window[storeKey] = file;
+        const url = URL.createObjectURL(file);
+        window[storeKey + "Url"] = url;
+        const preview = document.getElementById(previewId);
+        if (preview) {
+          preview.hidden = false;
+          preview.innerHTML = '<img src="' + url + '" alt="Attached sheet">';
+        }
+      };
+    });
   }
   function loadTesseract() {
     return new Promise((resolve, reject) => {
@@ -955,7 +1143,7 @@
         "</nav>" +
         '<p class="menu-motto">' + escapeHtml(SCHOOL.motto) + "</p>" +
         "</aside>" : "") +
-      '<main class="page">' + inner + "</main>" +
+      '<main class="page">' + (window._cloudMsg ? '<div class="cloud-banner' + (window._cloudKind === "warn" ? " warn" : "") + '" role="status">' + escapeHtml(window._cloudMsg) + (isEditor(user) && window._cloudEmpty ? '<div class="btn-row"><button class="btn" type="button" id="publish-rota">Publish this rota</button></div>' : "") + "</div>" : "") + inner + "</main>" +
       '<nav class="tabbar">' +
       tabLink("/", "My duty", ICON.home) +
       tabLink("/rota", "Full rota", ICON.table) +
@@ -1011,7 +1199,9 @@
       "<tr><td>" + fmtLong(p.date) + "</td><td>" + escapeHtml(p.title) + '</td><td><span class="chip day">' + escapeHtml(p.kind) + '</span></td><td class="no-print"><a class="btn small ghost" target="_blank" href="' + googleUrl(p.title + " · " + SCHOOL.name, p.date, p.date, activeTerm().label) + '">Google</a>' +
       (isEditor(user) ? '<button class="btn small danger rm-plan" data-id="' + p.id + '" style="margin-left:6px">Remove</button>' : "") + "</td></tr>"
     ).join("");
-    const adminForm = isEditor(user) ? '<form class="card" id="plan-form" style="margin-bottom:14px"><h3>Add or adjust an activity</h3><div class="grid three"><label class="field"><span>Date</span><input type="date" name="date" value="' + todayISO() + '"></label><label class="field"><span>Type</span><select name="kind"><option>admin</option><option>staff</option><option selected>academic</option><option>exam</option><option>uneb</option><option>students</option><option>house</option><option>celebration</option><option>prefects</option><option>ceremony</option><option>parents</option></select></label><label class="field"><span>Activity</span><input name="title" required></label></div><button class="btn" type="submit">Save activity</button></form>' : "";
+    const adminForm = isEditor(user) ? '<form class="card" id="plan-form" style="margin-bottom:14px"><h3>Add or adjust an activity</h3><p class="hint">Type the date and title, or scan a printed planner below.</p><div class="grid three"><label class="field"><span>Date</span><input type="date" name="date" value="' + todayISO() + '"></label><label class="field"><span>Type</span><select name="kind"><option>admin</option><option>staff</option><option selected>academic</option><option>exam</option><option>uneb</option><option>students</option><option>house</option><option>celebration</option><option>prefects</option><option>ceremony</option><option>parents</option></select></label><label class="field"><span>Activity</span><input name="title" required></label></div><button class="btn" type="submit">Save activity</button></form>' +
+      '<div class="card" style="margin-bottom:14px"><h3>Scan a printed planner</h3><p class="hint">Upload a photo or take one with the camera. The reader copies the words so you can correct them before saving.</p><div class="scan-actions"><label class="btn ghost">Upload a photo<input type="file" id="plan-file" accept="image/*" hidden></label><label class="btn ghost">Take a photo<input type="file" id="plan-camera" accept="image/*" capture="environment" hidden></label></div><div id="plan-preview" class="scan-preview"' + (window._planFileUrl ? "" : " hidden") + ">" + (window._planFileUrl ? '<img src="' + window._planFileUrl + '" alt="Planner photo">' : "") + '</div><div class="btn-row" style="margin-top:8px"><button class="btn" id="plan-read" type="button">Read the photo</button></div><p class="hint" id="plan-scan-note"></p><textarea id="plan-text" class="scan-box" placeholder="One activity per line, for example: 2026-09-14 Reporting of students">' + escapeHtml(window._planScanText || "") + '</textarea><div class="btn-row" style="margin-top:8px"><button class="btn" id="plan-parse" type="button">Build activities from text</button></div></div>' +
+      draftPlannerHtml() : "";
     return '<div class="banner-lead"><div class="card"><h3>Termly planner</h3><p class="muted">Official programme for ' + activeTerm().label + ". After login, sync these dates into Google Calendar so they sit next to your duty weeks.</p><div class=\"btn-row\"><button class=\"btn\" id=\"sync-all\">Sync planner + my duty</button><button class=\"btn ghost\" id=\"print-btn\">Print planner</button></div></div><div class=\"lead-photo\" title=\"School leadership\"></div></div>" +
       adminForm +
       '<div class="table-wrap"><table><thead><tr><th>Date</th><th>Activity</th><th>Type</th><th class="no-print"></th></tr></thead><tbody>' + rows + "</tbody></table></div>" +
@@ -1099,10 +1289,11 @@
       }).join("") + "</div>";
     }
     const draft = window._scanText || "";
-    return '<div class="section-head"><div><h2 class="serif" style="margin:0">Enter duty · ' + escapeHtml(t.label) + '</h2><p class="muted">Only Kenneth, the Headteacher and Teacher Arch can publish or change a rota. Type it, or photograph the printed sheet.</p></div><div class="btn-row"><button class="btn ghost" id="new-week">New week</button><button class="btn gold" id="print-btn">Print rota</button></div></div>' +
+    return '<div class="section-head"><div><h2 class="serif" style="margin:0">Enter duty · ' + escapeHtml(t.label) + '</h2><p class="muted">Only Kenneth, the Headteacher and Teacher Arch can publish or change a rota. Type it, upload a photo, or take a photo with the camera.</p></div><div class="btn-row"><button class="btn ghost" id="new-week">New week</button><button class="btn gold" id="print-btn">Print rota</button></div></div>' +
       '<form class="card" id="new-term-form" style="margin-bottom:14px"><h3>Open another year or term</h3><p class="muted">Teachers keep the same logins. You pick the year and term, then type or scan that term’s sheet.</p><div class="grid three"><label class="field"><span>Year</span><input name="year" type="number" min="2024" max="2040" value="' + (t.year + (t.term === 3 ? 1 : 0)) + '" required></label><label class="field"><span>Term</span><select name="term"><option value="1">Term I</option><option value="2">Term II</option><option value="3">Term III</option></select></label><div class="field"><span>&nbsp;</span><button class="btn" type="submit">Create empty term</button></div></div></form>' +
-      '<div class="grid two" style="margin-bottom:14px"><div class="card"><h3>Type the rota</h3><p class="hint">One week per block. First names on Day / Night become duty heads.</p><textarea id="rota-text" class="scan-box" placeholder="Week 1 | 2027-01-12 | 2027-01-18&#10;Day: Atuhaire Joan, Tumwine Micheal&#10;Night: Barigye Denis, Ayebare Betty"></textarea><div class="btn-row"><button class="btn" id="parse-text">Build weeks from text</button></div><p class="hint" id="parse-note"></p></div>' +
-      '<div class="card"><h3>Scan a printed sheet</h3><p class="hint">Take a photo of the official rota. The reader copies the words into the box so you can correct names, then build the weeks.</p><label class="btn ghost">Choose photo<input type="file" id="scan-file" accept="image/*" capture="environment" hidden></label><div id="scan-preview" class="scan-preview" hidden></div><div class="btn-row" style="margin-top:8px"><button class="btn" id="scan-read">Read the photo</button></div><p class="hint" id="scan-note"></p><textarea id="scan-text" class="scan-box" placeholder="Words from the photo appear here.">' + escapeHtml(draft) + "</textarea></div></div>" +
+      '<div class="grid two" style="margin-bottom:14px"><div class="card"><h3>Type the rota</h3><p class="hint">One week per block. First names on Day / Night become duty heads. You check the table before anything is saved.</p><textarea id="rota-text" class="scan-box" placeholder="Week 1 | 2027-01-12 | 2027-01-18&#10;Day: Atuhaire Joan, Tumwine Micheal&#10;Night: Barigye Denis, Ayebare Betty"></textarea><div class="btn-row"><button class="btn" id="parse-text">Build weeks from text</button></div><p class="hint" id="parse-note"></p></div>' +
+      '<div class="card"><h3>Scan a printed sheet</h3><p class="hint">Upload a photo from the phone, or take one with the camera. The reader copies the words so you can correct names, then check the table before saving.</p><div class="scan-actions"><label class="btn ghost">Upload a photo<input type="file" id="scan-file" accept="image/*" hidden></label><label class="btn ghost">Take a photo<input type="file" id="scan-camera" accept="image/*" capture="environment" hidden></label></div><div id="scan-preview" class="scan-preview"' + (window._scanFileUrl ? "" : " hidden") + ">" + (window._scanFileUrl ? '<img src="' + window._scanFileUrl + '" alt="Rota photo">' : "") + '</div><div class="btn-row" style="margin-top:8px"><button class="btn" id="scan-read">Read the photo</button></div><p class="hint" id="scan-note"></p><textarea id="scan-text" class="scan-box" placeholder="Words from the photo appear here.">' + escapeHtml(draft) + "</textarea></div></div>" +
+      draftRotaHtml() +
       '<div class="grid two"><div class="card"><label class="field"><span>Week</span><select id="week-sel">' +
       state.weeks.map((w) => '<option value="' + w.id + '"' + (w.id === week.id ? " selected" : "") + ">Week " + w.week + " · " + escapeHtml(w.label) + "</option>").join("") +
       '</select></label><div class="grid two"><label class="field"><span>Start</span><input type="date" id="w-start" value="' + week.start + '"></label><label class="field"><span>End</span><input type="date" id="w-end" value="' + week.end + '"></label></div><div class="grid two">' + col("day", "Day") + col("night", "Night") + "</div></div>" +
@@ -1181,7 +1372,7 @@
       (s.id !== user.id ? '<button class="btn small danger rm-staff" data-id="' + s.id + '">Remove</button>' : '<span class="chip head">you</span>') + "</td></tr>"
     ).join("");
     return '<div class="hero"><span class="motto">DEVELOPER CONTROL</span><h2>Full command of DutyDesk</h2><p>Manage the staff list and roles, export the official rota, or restore the stamped Term III 2026 sheet. Passwords are kept in Supabase only.</p></div>' +
-      '<div class="grid two"><form class="card" id="staff-form"><h3>Add staff to the list</h3><label class="field"><span>Full name</span><input name="name" required></label><label class="field"><span>Username (optional)</span><input name="username" placeholder="auto from name"></label><label class="field"><span>Role</span><select name="role"><option value="teacher">Teacher</option><option value="admin">Admin / duty office</option><option value="superadmin">Super Admin</option></select></label><button class="btn" type="submit">Add to list</button><p class="hint">Their sign-in is made in Supabase (Authentication → Users).</p><p class="ok" id="staff-note"></p></form>' +
+      '<div class="grid two"><form class="card" id="staff-form"><h3>Add staff to the list</h3><label class="field"><span>Full name</span><input name="name" required></label><label class="field"><span>Username (optional)</span><input name="username" placeholder="auto from name"></label><label class="field"><span>First password</span><input name="password" type="password" minlength="8" required placeholder="At least 8 characters"></label><label class="field"><span>Role</span><select name="role"><option value="teacher">Teacher</option><option value="admin">Admin / duty office</option><option value="superadmin">Super Admin</option></select></label><button class="btn" type="submit">Add staff and sign-in</button><p class="hint">This creates their login and staff profile together. Give them the password privately.</p><p class="ok" id="staff-note"></p><p class="error" id="staff-error" role="alert"></p></form>' +
       '<div class="card"><h3>Dataset</h3><p class="muted">Passwords are kept only in Supabase and never shown here. Export JSON after you publish a new term so other devices can import it.</p><div class="btn-row"><button class="btn" id="export-json">Download JSON</button><label class="btn ghost">Import JSON<input type="file" id="import-json" accept="application/json" hidden></label><button class="btn danger" id="restore">Restore official rota</button></div></div></div>' +
       '<div class="table-wrap" style="margin-top:16px"><table><thead><tr><th>Name</th><th>Username</th><th>Role</th><th></th></tr></thead><tbody>' + rows + "</tbody></table></div>";
   }
@@ -1248,6 +1439,10 @@
           err.textContent = msg;
           readyBtn();
         }
+        if (!username || !password) {
+          fail("Enter your username and password.");
+          return;
+        }
         if (submitBtn) {
           submitBtn.disabled = true;
           const l = submitBtn.querySelector(".lg-submit-label");
@@ -1260,13 +1455,13 @@
             const email = username + "@" + (cfg.emailDomain || "dutodesk.p2.internal");
             const { data, error } = await sb.auth.signInWithPassword({ email, password });
             if (error || !data.user) {
-              fail("Those details were not accepted. See the duty office if you have forgotten your password.");
+              fail(loginErrorText(error));
               return;
             }
             await completeSignIn(sb, data.user, username);
             return;
           } catch (ex) {
-            fail("Could not reach the school server. Check data and try again.");
+            fail(loginErrorText(ex) || "Could not reach the school server. Check data and try again.");
             return;
           }
         }
@@ -1370,9 +1565,7 @@
           term_id: activeTerm().id,
           week_id: w.id,
           shift: shift,
-          body: body,
-          author_name: user.name,
-          author_username: user.username
+          body: body
         }).select("id").single();
         if (ins.error) {
           alert("Could not send the message. Check your connection and try again.");
@@ -1402,9 +1595,7 @@
           week_id: w.id,
           shift: shift,
           note_date: date,
-          body: body,
-          author_name: user.name,
-          author_username: user.username
+          body: body
         });
         const ok = document.getElementById("note-ok");
         if (ok) ok.textContent = error ? "Could not save. Run the Duty log SQL in Supabase." : "Saved.";
@@ -1513,45 +1704,39 @@
       const fresh = { id, year, term, label: termLabel(year, term), weeks: [], planner: [] };
       state.terms = [...(state.terms || []), fresh].sort((a, b) => a.year - b.year || a.term - b.term);
       switchTerm(id);
+      persist();
     });
+    const publishBtn = document.getElementById("publish-rota");
+    if (publishBtn) publishBtn.onclick = () => {
+      if (!isEditor(user)) return;
+      persist();
+    };
+    function fillRotaDraft(text, note) {
+      const built = parseRotaText(text);
+      if (!built.length) {
+        if (note) note.textContent = "No weeks found. Use: Week 1 | 2027-01-12 | 2027-01-18 then Day: names / Night: names.";
+        return;
+      }
+      window._rotaDraft = built;
+      if (note) note.textContent = "Check the " + built.length + " week(s) below, then save.";
+      render();
+    }
     const parseTextBtn = document.getElementById("parse-text");
     if (parseTextBtn) parseTextBtn.onclick = () => {
       if (!isEditor(user)) return;
       const raw = (document.getElementById("rota-text") || document.getElementById("scan-text") || {}).value || "";
       const scan = document.getElementById("scan-text");
       const text = raw.trim() || (scan ? scan.value : "");
-      const built = parseRotaText(text);
-      const note = document.getElementById("parse-note");
-      if (!built.length) {
-        if (note) note.textContent = "No weeks found. Use: Week 1 | 2027-01-12 | 2027-01-18 then Day: names / Night: names.";
-        return;
-      }
-      state.weeks = built;
-      window._weekId = built[0].id;
-      if (note) note.textContent = "Loaded " + built.length + " week(s) into " + activeTerm().label + ".";
-      persist();
+      fillRotaDraft(text, document.getElementById("parse-note"));
     };
-    const scanFile = document.getElementById("scan-file");
-    if (scanFile) scanFile.onchange = () => {
-      const file = scanFile.files && scanFile.files[0];
-      if (!file) return;
-      const url = URL.createObjectURL(file);
-      window._scanUrl = url;
-      const preview = document.getElementById("scan-preview");
-      if (preview) {
-        preview.hidden = false;
-        preview.innerHTML = '<img src="' + url + '" alt="Rota photo">';
-      }
-      const note = document.getElementById("scan-note");
-      if (note) note.textContent = "Photo ready. Tap Read the photo.";
-    };
+    bindPhotoInputs(["scan-file", "scan-camera"], "scan-preview", "_scanFile");
     const scanRead = document.getElementById("scan-read");
     if (scanRead) scanRead.onclick = async () => {
       if (!isEditor(user)) return;
       const note = document.getElementById("scan-note");
-      const file = scanFile && scanFile.files && scanFile.files[0];
+      const file = window._scanFile;
       if (!file) {
-        if (note) note.textContent = "Choose a photo first.";
+        if (note) note.textContent = "Upload a photo or take one with the camera first.";
         return;
       }
       if (note) note.textContent = "Reading the photo… keep the page open.";
@@ -1565,10 +1750,22 @@
         const rota = document.getElementById("rota-text");
         if (rota && !rota.value.trim()) rota.value = text;
         if (note) note.textContent = "Check the names, then tap Build weeks from text.";
+        fillRotaDraft(text, note);
       } catch (err) {
-        if (note) note.textContent = "Could not read that photo. Type the rota instead.";
+        if (note) note.textContent = "Could not read that photo. Type the rota instead. The photo is still attached.";
       }
     };
+    const rotaDraftSave = document.getElementById("rota-draft-save");
+    if (rotaDraftSave) rotaDraftSave.onclick = () => {
+      const built = readDraftRota();
+      if (!built.length) return;
+      state.weeks = built;
+      window._weekId = built[0].id;
+      window._rotaDraft = null;
+      persist();
+    };
+    const rotaDraftCancel = document.getElementById("rota-draft-cancel");
+    if (rotaDraftCancel) rotaDraftCancel.onclick = () => { window._rotaDraft = null; render(); };
     const printBtn = document.getElementById("print-btn");
     if (printBtn) printBtn.onclick = () => window.print();
     const syncMine = document.getElementById("sync-mine");
@@ -1587,6 +1784,58 @@
       state.planner = state.planner.filter((p) => p.id !== b.dataset.id);
       persist();
     });
+    bindPhotoInputs(["plan-file", "plan-camera"], "plan-preview", "_planFile");
+    const planRead = document.getElementById("plan-read");
+    if (planRead) planRead.onclick = async () => {
+      if (!isEditor(user)) return;
+      const note = document.getElementById("plan-scan-note");
+      const file = window._planFile;
+      if (!file) {
+        if (note) note.textContent = "Upload a photo or take one with the camera first.";
+        return;
+      }
+      if (note) note.textContent = "Reading the photo… keep the page open.";
+      try {
+        const Tesseract = await loadTesseract();
+        const result = await Tesseract.recognize(file, "eng");
+        const text = (result && result.data && result.data.text) || "";
+        window._planScanText = text;
+        const box = document.getElementById("plan-text");
+        if (box) box.value = text;
+        const built = parsePlannerText(text);
+        if (!built.length) {
+          if (note) note.textContent = "Could not find dates in that photo. Type the activities instead. The photo is still attached.";
+          return;
+        }
+        window._planDraft = built;
+        render();
+      } catch (err) {
+        if (note) note.textContent = "Could not read that photo. Type the planner instead. The photo is still attached.";
+      }
+    };
+    const planParse = document.getElementById("plan-parse");
+    if (planParse) planParse.onclick = () => {
+      const text = ((document.getElementById("plan-text") || {}).value || "").trim();
+      const built = parsePlannerText(text);
+      const note = document.getElementById("plan-scan-note");
+      if (!built.length) {
+        if (note) note.textContent = "No dated activities found. Use one line per item, starting with the date.";
+        return;
+      }
+      window._planDraft = built;
+      render();
+    };
+    const planDraftSave = document.getElementById("plan-draft-save");
+    if (planDraftSave) planDraftSave.onclick = () => {
+      const built = readDraftPlanner();
+      if (!built.length) return;
+      const keep = (state.planner || []).filter((p) => !built.some((n) => n.date === p.date && n.title === p.title));
+      state.planner = keep.concat(built).sort((a, b) => String(a.date).localeCompare(String(b.date)));
+      window._planDraft = null;
+      persist();
+    };
+    const planDraftCancel = document.getElementById("plan-draft-cancel");
+    if (planDraftCancel) planDraftCancel.onclick = () => { window._planDraft = null; render(); };
     const prev = document.getElementById("cal-prev");
     const next = document.getElementById("cal-next");
     if (prev) prev.onclick = () => { const d = new Date(window._cal.y, window._cal.m - 1, 1); window._cal = { y: d.getFullYear(), m: d.getMonth(), sel: window._cal.sel }; render(); };
@@ -1642,26 +1891,66 @@
       persist();
     };
     const staffForm = document.getElementById("staff-form");
-    if (staffForm) staffForm.addEventListener("submit", (e) => {
+    if (staffForm) staffForm.addEventListener("submit", async (e) => {
       e.preventDefault();
       const fd = new FormData(staffForm);
-      const name = String(fd.get("name")).trim();
+      const name = String(fd.get("name") || "").trim();
       const username = String(fd.get("username") || slugify(name)).toLowerCase();
-      if (state.staff.some((s) => s.username === username)) {
-        document.getElementById("staff-note").textContent = "That username already exists.";
+      const password = String(fd.get("password") || "");
+      const role = String(fd.get("role") || "teacher");
+      const note = document.getElementById("staff-note");
+      const err = document.getElementById("staff-error");
+      if (note) note.textContent = "";
+      if (err) err.textContent = "";
+      if (!name) { if (err) err.textContent = "Enter the full name."; return; }
+      if (password.length < 8) { if (err) err.textContent = "The first password must be at least 8 characters."; return; }
+      const sb = sbClient();
+      if (!sb) { if (err) err.textContent = "The school server could not be reached. Check your data connection."; return; }
+      const title = role === "superadmin" ? "Super Admin" : role === "admin" ? "Admin" : "Teacher";
+      const res = await sb.rpc("p2_add_teacher", { p_username: username, p_full_name: name, p_password: password, p_role: role, p_title: title });
+      if (res.error) {
+        if (err) err.textContent = res.error.message || "Could not add that staff member.";
         return;
       }
-      state.staff.push({ id: username, name, username, role: fd.get("role"), title: "Staff" });
-      document.getElementById("staff-note").textContent = "Added " + name + " to the list. Now make their sign-in in Supabase.";
-      persist();
+      await pullStaff();
+      if (note) note.textContent = "Added " + name + ". They can sign in as " + username + " with the password you set.";
+      staffForm.reset();
+      render();
     });
-    document.querySelectorAll(".role-sel").forEach((s) => s.onchange = () => {
-      state.staff = state.staff.map((p) => p.id === s.dataset.id ? { ...p, role: s.value } : p);
-      persist();
+    document.querySelectorAll(".role-sel").forEach((s) => s.onchange = async () => {
+      const person = state.staff.find((p) => p.id === s.dataset.id);
+      const sb = sbClient();
+      if (!person || !sb) return;
+      const q = person.authId
+        ? sb.from("staff_profiles").update({ role: s.value }).eq("id", person.authId)
+        : sb.from("staff_profiles").update({ role: s.value }).eq("username", person.username);
+      const res = await q;
+      if (res.error) {
+        window._cloudMsg = cloudErrorText(res.error, "Could not change that role.");
+        window._cloudKind = "warn";
+        render();
+        return;
+      }
+      await pullStaff();
+      render();
     });
-    document.querySelectorAll(".rm-staff").forEach((b) => b.onclick = () => {
-      state.staff = state.staff.filter((p) => p.id !== b.dataset.id);
-      persist();
+    document.querySelectorAll(".rm-staff").forEach((b) => b.onclick = async () => {
+      const person = state.staff.find((p) => p.id === b.dataset.id);
+      const sb = sbClient();
+      if (!person || !sb) return;
+      if (!confirm("Remove " + person.name + " from the staff list?")) return;
+      const q = person.authId
+        ? sb.from("staff_profiles").delete().eq("id", person.authId)
+        : sb.from("staff_profiles").delete().eq("username", person.username);
+      const res = await q;
+      if (res.error) {
+        window._cloudMsg = cloudErrorText(res.error, "Could not remove that staff member.");
+        window._cloudKind = "warn";
+        render();
+        return;
+      }
+      await pullStaff();
+      render();
     });
     const exp = document.getElementById("export-json");
     if (exp) exp.onclick = () => download("p2-dutodesk-" + activeTerm().id + ".json", JSON.stringify(state, null, 2), "application/json");
@@ -1671,7 +1960,7 @@
       if (!file) return;
       const reader = new FileReader();
       reader.onload = () => {
-        try { state = saveState(migrate(JSON.parse(reader.result))); syncTermMirror(); render(); } catch (err) { alert("Could not read that file."); }
+        try { state = saveState(migrate(JSON.parse(reader.result))); syncTermMirror(); persist(); } catch (err) { alert("Could not read that file."); }
       };
       reader.readAsText(file);
     };
@@ -1681,8 +1970,8 @@
         const fresh = seedTerm();
         const rest = (state.terms || []).filter((x) => x.id !== fresh.id);
         state.terms = [fresh, ...rest].sort((a, b) => a.year - b.year || a.term - b.term);
-        state.staff = applyEditorStaff(state.staff && state.staff.length ? state.staff : buildStaff());
         switchTerm(fresh.id);
+        persist();
       }
     };
   }
@@ -1841,8 +2130,9 @@
   });
   render();
   if (user) {
-    pullCloud().then(function () {
-      if (isEditor(user)) return pushCloud();
-    }).catch(function () {}).then(function () { render(); });
+    Promise.all([pullCloud(), pullStaff()]).catch(function () {
+      window._cloudMsg = "Could not download the latest rota. Showing the copy on this phone.";
+      window._cloudKind = "warn";
+    }).then(function () { render(); });
   }
 })();
