@@ -6,6 +6,7 @@ const SHELL = [
   "/app.js",
   "/splash.js",
   "/timetable.js",
+  "/lessons.js",
   "/data.js",
   "/supabase-config.js",
   "/theme.js",

@@ -2,6 +2,8 @@
 (function () {
   const AUTH_ID = "11111111-1111-4111-8111-111111111111";
   const OTHER_ID = "22222222-2222-4222-8222-222222222222";
+  const DOS_ID = "33333333-3333-4333-8333-333333333333";
+  const NIGHT_ID = "44444444-4444-4444-8444-444444444444";
 
   function clone(v) {
     return JSON.parse(JSON.stringify(v));
@@ -23,15 +25,20 @@
       night_names: ["Mukasa James", "Nakibuule Juliet", "Tumwesigye Robert", "Abimanya James", "Kategaya Isaac"] },
     { id: "2026-T3::w11", term_id: "2026-T3", week: 11, start_date: "2026-11-23", end_date: "2026-11-29", label: "23rd – 29th November 2026",
       day_names: ["Akampwera Arc", "Ahabwe Dickson", "Katende Kenneth", "Turyatunga Elias", "Ayebare Betty", "Tumwesigye Robert"],
-      night_names: ["Atuhe Allan", "Masika Brenda", "Musinguzi Laurence", "Mugabe Nicholas"] }
+      night_names: ["Atuhe Allan", "Masika Brenda", "Musinguzi Laurence", "Mugabe Nicholas"] },
+    { id: "2026-T3::w16", term_id: "2026-T3", week: 16, start_date: "2026-12-28", end_date: "2027-01-03", label: "28th December 2026 – 3rd January 2027",
+      day_names: ["Mukasa James", "Atuhaire Joan"],
+      night_names: ["Nareeba Amos"] }
   ];
 
   function defaultDb(opts) {
     const empty = !!(opts && opts.empty);
     const avatars = !(opts && opts.noAvatars);
     const staff = [
-      { id: AUTH_ID, username: "kenneth", full_name: "Katende Kenneth John", role: "superadmin", title: "Developer · Super Admin", teacher_code: "KK", avatar_path: null },
-      { id: OTHER_ID, username: "joan.atuhaire", full_name: "Atuhaire Joan", role: "teacher", title: "Teacher", teacher_code: "AJ", avatar_path: null }
+      { id: AUTH_ID, username: "kenneth", full_name: "Katende Kenneth John", role: "superadmin", title: "Developer · Super Admin", teacher_code: opts && opts.noTeacherCode ? null : "KK", avatar_path: null, is_dos: false, lesson_reminders: true },
+      { id: OTHER_ID, username: "joan.atuhaire", full_name: "Atuhaire Joan", role: "teacher", title: "Teacher", teacher_code: "AJ", avatar_path: null, is_dos: false, lesson_reminders: true },
+      { id: DOS_ID, username: "mukasa.james", full_name: "Mukasa James", role: "teacher", title: "DOS", teacher_code: null, avatar_path: null, is_dos: true, lesson_reminders: true },
+      { id: NIGHT_ID, username: "nareeba.amos", full_name: "Nareeba Amos", role: "teacher", title: "Teacher", teacher_code: null, avatar_path: null, is_dos: false, lesson_reminders: true }
     ];
     if (!avatars) staff.forEach(function (s) { delete s.avatar_path; });
     return {
@@ -69,7 +76,7 @@
         date_start: null, date_end: null, subtitle: "", note: "", published_at: "2026-09-15T08:00:00.000Z"
       }],
       timetable_slots: empty ? [] : [
-        { timetable_id: "t-olevel", day: 3, class_code: "3S", period: "p1", subject: "MTC", teacher_code: "KK", subject_2: "", teacher_code_2: null, room: "R12", raw_text: "MTC KK" },
+        { id: "slot-kk-p1", timetable_id: "t-olevel", day: 3, class_code: "3S", period: "p1", subject: "MTC", teacher_code: "KK", subject_2: "", teacher_code_2: null, room: "R12", raw_text: "MTC KK" },
         { timetable_id: "t-olevel", day: 3, class_code: "3S", period: "p2", subject: "ENG", teacher_code: "AJ", subject_2: "", teacher_code_2: null, room: "", raw_text: "ENG AJ" },
         { timetable_id: "t-olevel", day: 3, class_code: "3S", period: "p3", subject: "BIO", teacher_code: "KK", subject_2: "", teacher_code_2: null, room: "Lab", raw_text: "BIO KK" },
         { timetable_id: "t-olevel", day: 1, class_code: "3S", period: "p1", subject: "PHY", teacher_code: "AJ", subject_2: "", teacher_code_2: null, room: "", raw_text: "PHY AJ" },
@@ -80,7 +87,10 @@
       ],
       exam_papers: [],
       exam_paper_supervisors: [],
-      push_subscriptions: []
+      push_subscriptions: [],
+      extra_lessons: [],
+      staff_notices: [],
+      lesson_reminder_sent: []
     };
   }
 
@@ -179,6 +189,12 @@
                     row.author_username = row.author_username || "kenneth";
                     row.edited_at = null; row.deleted_at = null; row.deleted_by = null;
                   }
+                  if (state.table === "extra_lessons") {
+                    const me = db.staff_profiles.find(function (p) { return p.id === AUTH_ID; }) || {};
+                    row.teacher_id = AUTH_ID;
+                    row.created_by = AUTH_ID;
+                    row.teacher_name = me.full_name || "Katende Kenneth John";
+                  }
                   db[state.table].push(row);
                   return row;
                 });
@@ -243,6 +259,11 @@
         from: from,
         rpc: async function (name, args) {
           window.__P2_MOCK.lastRpc = { name: name, args: args };
+          if (name === "set_own_lesson_reminders") {
+            const me = db.staff_profiles.find(function (p) { return p.id === AUTH_ID; });
+            if (me) me.lesson_reminders = !(args && args.p_on === false);
+            return { data: me && me.lesson_reminders, error: null };
+          }
           if (name === "set_own_avatar") {
             if (opts.noAvatars) return { data: null, error: { message: "Could not find the function public.set_own_avatar", code: "PGRST202" } };
             const me = db.staff_profiles.find(function (p) { return p.id === AUTH_ID; });
@@ -257,7 +278,40 @@
           return { data: true, error: null };
         },
         storage: storageApi,
-        functions: { invoke: async function () { return { data: { ok: true, sent: 1 }, error: null }; } },
+        functions: { invoke: async function (name, opts) {
+          const body = (opts && opts.body) || {};
+          window.__P2_MOCK.lastInvoke = { name: name, body: body };
+          if (name === "desk-alerts" && body.action === "extra_lesson") {
+            const staff = db.staff_profiles || [];
+            const weeks = db.weeks || [];
+            const iso = (window.P2_LESSONS && window.P2_LESSONS.kampalaNow().iso) || "2026-12-30";
+            const recipients = window.P2_LESSONS
+              ? window.P2_LESSONS.extraLessonRecipients(staff, weeks, iso)
+              : [];
+            const lesson = (db.extra_lessons || []).find(function (r) { return r.id === body.extra_lesson_id; }) || {};
+            const text = window.P2_LESSONS ? window.P2_LESSONS.extraNoticeText(lesson) : "Extra lesson";
+            recipients.forEach(function (person) {
+              db.staff_notices.push({
+                id: uuid(),
+                user_id: person.id,
+                kind: "extra",
+                title: "Extra lesson logged",
+                body: text,
+                url: "/#/timetable",
+                dedupe_key: "extra-" + body.extra_lesson_id,
+                read_at: null,
+                created_at: new Date().toISOString()
+              });
+            });
+            window.__P2_MOCK.lastExtraAlert = {
+              recipients: recipients,
+              ids: recipients.map(function (p) { return p.id; }),
+              usernames: recipients.map(function (p) { return p.username; })
+            };
+            return { data: { ok: true, recipients: recipients, sent: recipients.length }, error: null };
+          }
+          return { data: { ok: true, sent: 1 }, error: null };
+        } },
         channel: function () {
           const ch = {
             on: function () { return ch; },
