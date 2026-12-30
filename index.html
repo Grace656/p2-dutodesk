@@ -21,16 +21,29 @@
   </head>
   <body class="p2-splash-open">
     <div id="p2-splash" class="p2-splash" role="dialog" aria-modal="true" aria-labelledby="p2-splash-school" aria-describedby="p2-splash-motto" aria-busy="true">
-      <canvas id="p2-splash-back" class="p2-splash-canvas p2-splash-back" aria-hidden="true"></canvas>
-      <div class="p2-splash-vignette" aria-hidden="true"></div>
-      <div class="p2-splash-stage">
-        <div class="p2-splash-halo" aria-hidden="true"></div>
-        <img class="p2-splash-emblem" src="badge-splash.png" width="220" height="220" alt="Plus Two High School emblem" />
-        <p class="p2-splash-school" id="p2-splash-school">PLUS TWO HIGH SCHOOL</p>
-        <p class="p2-splash-motto" id="p2-splash-motto"><span></span>COMBINE EFFORT<span></span></p>
-        <div class="p2-splash-ring" aria-hidden="true"></div>
+      <div class="p2-splash-world">
+        <div class="p2-splash-rays" aria-hidden="true"></div>
+        <div class="p2-splash-dust" aria-hidden="true">
+          <i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i>
+        </div>
+        <canvas id="p2-splash-back" class="p2-splash-canvas p2-splash-back" aria-hidden="true"></canvas>
+        <div class="p2-splash-vignette" aria-hidden="true"></div>
+        <div class="p2-splash-stage">
+          <div class="p2-splash-halo" aria-hidden="true"></div>
+          <div class="p2-splash-medallion">
+            <div class="p2-splash-medallion-cast" aria-hidden="true"></div>
+            <div class="p2-splash-medallion-rim" aria-hidden="true"></div>
+            <div class="p2-splash-medallion-face">
+              <img class="p2-splash-emblem" src="badge-splash.png" width="220" height="220" alt="Plus Two High School emblem" />
+              <div class="p2-splash-sheen" aria-hidden="true"></div>
+            </div>
+          </div>
+          <p class="p2-splash-school" id="p2-splash-school">PLUS TWO HIGH SCHOOL</p>
+          <p class="p2-splash-motto" id="p2-splash-motto"><span></span>COMBINE EFFORT<span></span></p>
+          <div class="p2-splash-ring" aria-hidden="true"><i></i></div>
+        </div>
+        <canvas id="p2-splash-front" class="p2-splash-canvas p2-splash-front" aria-hidden="true"></canvas>
       </div>
-      <canvas id="p2-splash-front" class="p2-splash-canvas p2-splash-front" aria-hidden="true"></canvas>
       <button type="button" class="p2-splash-skip" id="p2-splash-skip">Skip opening animation</button>
     </div>
     <div id="root"></div>

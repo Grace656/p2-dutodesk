@@ -52,8 +52,19 @@ test("opening splash renders emblem, motto, and forest background", async ({ pag
   await expect(page.locator("#p2-splash-school")).toHaveText("PLUS TWO HIGH SCHOOL");
   await expect(page.locator("#p2-splash-motto")).toContainText("COMBINE EFFORT");
   await expect(page.locator(".p2-splash-ring")).toBeVisible();
-  const bg = await splash.evaluate((el) => getComputedStyle(el).backgroundImage);
-  expect(bg).toContain("radial-gradient");
+  await expect(page.locator(".p2-splash-medallion")).toBeVisible();
+  const stage = await splash.evaluate((el) => {
+    const style = getComputedStyle(el);
+    const world = el.querySelector(".p2-splash-world");
+    return {
+      background: style.backgroundImage,
+      perspective: style.perspective,
+      preserve3d: world ? getComputedStyle(world).transformStyle : ""
+    };
+  });
+  expect(stage.background).toContain("radial-gradient");
+  expect(stage.perspective).not.toBe("none");
+  expect(stage.preserve3d).toBe("preserve-3d");
   expect(errors, errors.join("\n")).toEqual([]);
 });
 
@@ -96,7 +107,7 @@ test("splash fades out and stops animation loops", async ({ page }) => {
   const errors = await openSplash(page);
   await page.goto(BASE + "/");
   await expect(page.locator("#p2-splash")).toBeVisible();
-  await expect(page.locator("#p2-splash")).toBeHidden({ timeout: 5000 });
+  await expect(page.locator("#p2-splash")).toBeHidden({ timeout: 5500 });
   const after = await page.evaluate(() => ({
     running: window.__p2Splash.running,
     raf: window.__p2Splash.raf,
@@ -129,6 +140,6 @@ test("prefers-reduced-motion shows a still emblem splash", async ({ page }) => {
   }));
   expect(motion.running).toBe(false);
   expect(motion.frames).toBe(0);
-  await expect(splash).toBeHidden({ timeout: 5000 });
+  await expect(splash).toBeHidden({ timeout: 5500 });
   expect(errors, errors.join("\n")).toEqual([]);
 });

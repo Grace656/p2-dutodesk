@@ -3180,8 +3180,10 @@ html[data-theme="dark"] .tab-fab { box-shadow: 0 10px 22px rgba(0, 0, 0, 0.35), 
   }
 }
 
-/* ---- opening splash: forest green, gold light, crawling termites ---- */
+/* ---- opening splash: 3D forest stage, gold medallion, crawling termites ---- */
 .p2-splash {
+  --px: 0;
+  --py: 0;
   position: fixed;
   inset: 0;
   z-index: 4000;
@@ -3189,8 +3191,10 @@ html[data-theme="dark"] .tab-fab { box-shadow: 0 10px 22px rgba(0, 0, 0, 0.35), 
   align-items: center;
   justify-content: center;
   overflow: hidden;
+  perspective: 920px;
+  perspective-origin: 50% 40%;
   background:
-    radial-gradient(ellipse 78% 52% at 50% 38%, rgba(232, 186, 74, 0.2), transparent 58%),
+    radial-gradient(ellipse 78% 52% at 50% 38%, rgba(232, 186, 74, 0.22), transparent 58%),
     radial-gradient(ellipse 90% 70% at 50% 100%, rgba(8, 42, 24, 0.55), transparent 62%),
     linear-gradient(180deg, #062016 0%, #04150c 46%, #03110a 100%);
   color: #f4e2b0;
@@ -3201,6 +3205,56 @@ html[data-theme="dark"] .tab-fab { box-shadow: 0 10px 22px rgba(0, 0, 0, 0.35), 
 }
 .p2-splash[hidden] { display: none; }
 .p2-splash.is-leaving { opacity: 0; pointer-events: none; }
+.p2-splash-world {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transform-style: preserve-3d;
+}
+.p2-splash-rays {
+  position: absolute;
+  inset: -12% -8% 20%;
+  z-index: 0;
+  pointer-events: none;
+  background:
+    conic-gradient(from 198deg at 50% -8%, transparent 0 38%, rgba(255, 220, 130, 0.16) 44%, transparent 50%),
+    conic-gradient(from 168deg at 46% -6%, transparent 0 46%, rgba(245, 206, 96, 0.12) 51%, transparent 57%),
+    conic-gradient(from 228deg at 54% -10%, transparent 0 42%, rgba(255, 232, 160, 0.1) 47%, transparent 53%);
+  mix-blend-mode: screen;
+  filter: blur(1px);
+  transform: translateZ(-80px);
+  animation: p2-splash-rays 9s ease-in-out infinite alternate;
+}
+.p2-splash-dust {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+  transform: translateZ(-20px);
+}
+.p2-splash-dust i {
+  position: absolute;
+  width: 3px;
+  height: 3px;
+  border-radius: 50%;
+  background: rgba(255, 226, 150, 0.55);
+  box-shadow: 0 0 8px rgba(245, 206, 96, 0.55);
+  animation: p2-splash-mote 7.5s linear infinite;
+}
+.p2-splash-dust i:nth-child(1) { left: 12%; top: 18%; animation-duration: 8.2s; }
+.p2-splash-dust i:nth-child(2) { left: 22%; top: 62%; animation-duration: 6.8s; animation-delay: -1.4s; }
+.p2-splash-dust i:nth-child(3) { left: 34%; top: 28%; width: 2px; height: 2px; animation-duration: 9s; }
+.p2-splash-dust i:nth-child(4) { left: 48%; top: 14%; animation-duration: 7.1s; animation-delay: -2.2s; }
+.p2-splash-dust i:nth-child(5) { left: 61%; top: 72%; animation-duration: 8.6s; }
+.p2-splash-dust i:nth-child(6) { left: 73%; top: 24%; width: 2px; height: 2px; animation-duration: 6.4s; animation-delay: -0.8s; }
+.p2-splash-dust i:nth-child(7) { left: 81%; top: 58%; animation-duration: 7.8s; }
+.p2-splash-dust i:nth-child(8) { left: 18%; top: 84%; animation-duration: 9.4s; animation-delay: -3s; }
+.p2-splash-dust i:nth-child(9) { left: 55%; top: 46%; width: 2px; height: 2px; animation-duration: 6.9s; }
+.p2-splash-dust i:nth-child(10) { left: 88%; top: 36%; animation-duration: 8s; animation-delay: -1.8s; }
+.p2-splash-dust i:nth-child(11) { left: 40%; top: 78%; animation-duration: 7.3s; }
+.p2-splash-dust i:nth-child(12) { left: 67%; top: 8%; width: 2px; height: 2px; animation-duration: 8.8s; animation-delay: -2.6s; }
 .p2-splash-canvas {
   position: absolute;
   inset: 0;
@@ -3208,16 +3262,23 @@ html[data-theme="dark"] .tab-fab { box-shadow: 0 10px 22px rgba(0, 0, 0, 0.35), 
   height: 100%;
   pointer-events: none;
 }
-.p2-splash-back { z-index: 1; filter: blur(0.35px); }
-.p2-splash-front { z-index: 3; filter: blur(0.7px); }
+.p2-splash-back {
+  z-index: 2;
+  transform: translate3d(calc(var(--px) * -10px), calc(var(--py) * -8px), -48px);
+}
+.p2-splash-front {
+  z-index: 5;
+  filter: blur(0.85px);
+  transform: translate3d(calc(var(--px) * 16px), calc(var(--py) * 12px), 64px);
+}
 .p2-splash-vignette {
   position: absolute;
   inset: 0;
-  z-index: 2;
+  z-index: 3;
   pointer-events: none;
   background:
-    radial-gradient(ellipse 70% 58% at 50% 42%, transparent 42%, rgba(2, 10, 6, 0.42) 100%),
-    linear-gradient(180deg, rgba(2, 10, 6, 0.18), transparent 18%, transparent 78%, rgba(2, 10, 6, 0.38));
+    radial-gradient(ellipse 70% 58% at 50% 42%, transparent 42%, rgba(2, 10, 6, 0.48) 100%),
+    linear-gradient(180deg, rgba(2, 10, 6, 0.2), transparent 18%, transparent 78%, rgba(2, 10, 6, 0.42));
 }
 .p2-splash-stage {
   position: relative;
@@ -3229,31 +3290,93 @@ html[data-theme="dark"] .tab-fab { box-shadow: 0 10px 22px rgba(0, 0, 0, 0.35), 
   padding: 12px 8px 8px;
   text-align: center;
   pointer-events: none;
+  transform-style: preserve-3d;
+  transform:
+    translate3d(calc(var(--px) * 8px), calc(var(--py) * 6px), 28px)
+    rotateX(calc(7deg + var(--py) * -5deg))
+    rotateY(calc(var(--px) * 8deg));
 }
 .p2-splash-halo {
   position: absolute;
-  top: 18px;
-  width: min(250px, 68vw);
-  height: min(250px, 68vw);
+  top: 8px;
+  width: min(270px, 72vw);
+  height: min(270px, 72vw);
   border-radius: 50%;
-  background: radial-gradient(circle, rgba(245, 206, 96, 0.42) 0%, rgba(214, 154, 48, 0.16) 42%, transparent 72%);
-  filter: blur(6px);
+  background: radial-gradient(circle, rgba(245, 206, 96, 0.48) 0%, rgba(214, 154, 48, 0.18) 42%, transparent 72%);
+  filter: blur(8px);
   pointer-events: none;
+  transform: translateZ(-12px);
+}
+.p2-splash-medallion {
+  position: relative;
+  width: min(228px, 60vw);
+  height: min(248px, 66vw);
+  transform-style: preserve-3d;
+  animation: p2-splash-float 4.6s ease-in-out infinite;
+}
+.p2-splash-medallion-cast {
+  position: absolute;
+  left: 18%;
+  right: 18%;
+  bottom: 10px;
+  height: 28px;
+  border-radius: 50%;
+  background: radial-gradient(ellipse, rgba(0, 0, 0, 0.55), transparent 72%);
+  filter: blur(6px);
+  transform: translateZ(-28px) rotateX(68deg);
+}
+.p2-splash-medallion-rim {
+  position: absolute;
+  left: 50%;
+  top: 46%;
+  width: 82%;
+  height: 76%;
+  border-radius: 50%;
+  background:
+    conic-gradient(from 210deg, #6a4810, #ffe9a8, #c49a3c, #fff8d8, #8d6418, #f0d48a, #6a4810);
+  box-shadow:
+    inset 0 2px 3px rgba(255, 255, 255, 0.55),
+    inset 0 -4px 8px rgba(70, 42, 8, 0.6),
+    0 14px 28px rgba(0, 0, 0, 0.42),
+    0 0 18px rgba(232, 186, 74, 0.28);
+  -webkit-mask: radial-gradient(circle, transparent 61%, #000 63.5%, #000 78%, transparent 80.5%);
+  mask: radial-gradient(circle, transparent 61%, #000 63.5%, #000 78%, transparent 80.5%);
+  transform: translate(-50%, -50%) translateZ(-6px);
+}
+.p2-splash-medallion-face {
+  position: relative;
+  transform: translateZ(10px);
 }
 .p2-splash-emblem {
   position: relative;
-  width: min(214px, 56vw);
+  display: block;
+  width: 100%;
   height: auto;
-  filter: drop-shadow(0 0 18px rgba(232, 186, 74, 0.38)) drop-shadow(0 10px 22px rgba(0, 0, 0, 0.35));
+  filter: drop-shadow(0 10px 18px rgba(0, 0, 0, 0.38)) drop-shadow(0 0 16px rgba(232, 186, 74, 0.28));
+}
+.p2-splash-sheen {
+  position: absolute;
+  inset: 8% 10% 18%;
+  border-radius: 50%;
+  pointer-events: none;
+  background: linear-gradient(115deg, transparent 32%, rgba(255, 248, 220, 0.0) 42%, rgba(255, 248, 220, 0.42) 50%, rgba(255, 248, 220, 0) 58%, transparent 70%);
+  mix-blend-mode: screen;
+  animation: p2-splash-sheen 3.8s ease-in-out infinite;
 }
 .p2-splash-school {
-  margin: 18px 0 0;
+  margin: 16px 0 0;
   font-family: var(--display);
   font-weight: 600;
   font-size: clamp(18px, 4.8vw, 24px);
   letter-spacing: 0.16em;
-  color: #f0d48a;
-  text-shadow: 0 0 18px rgba(232, 186, 74, 0.28), 0 2px 10px rgba(0, 0, 0, 0.45);
+  color: #f6dc96;
+  transform: translateZ(16px);
+  text-shadow:
+    0 1px 0 #d4b15a,
+    0 2px 0 #9a7424,
+    0 3px 0 #6a4c12,
+    0 5px 10px rgba(0, 0, 0, 0.5),
+    0 0 18px rgba(232, 186, 74, 0.38);
 }
 .p2-splash-motto {
   display: flex;
@@ -3265,22 +3388,38 @@ html[data-theme="dark"] .tab-fab { box-shadow: 0 10px 22px rgba(0, 0, 0, 0.35), 
   font-weight: 500;
   font-size: 12px;
   letter-spacing: 0.28em;
-  color: #e8d7a4;
+  color: #f0ddb0;
+  transform: translateZ(12px);
+  text-shadow:
+    0 1px 0 #b8923e,
+    0 2px 0 #6d5014,
+    0 3px 8px rgba(0, 0, 0, 0.45);
 }
 .p2-splash-motto span {
   display: block;
   width: 28px;
   height: 1px;
-  background: linear-gradient(90deg, transparent, #d4b15a, transparent);
+  background: linear-gradient(90deg, transparent, #f0d48a, transparent);
+  box-shadow: 0 1px 0 rgba(90, 60, 10, 0.55);
 }
 .p2-splash-ring {
-  width: 26px;
-  height: 26px;
+  width: 34px;
+  height: 34px;
   margin-top: 28px;
+  transform: translateZ(18px) rotateX(62deg);
+  filter: drop-shadow(0 8px 10px rgba(0, 0, 0, 0.4));
+}
+.p2-splash-ring i {
+  display: block;
+  width: 100%;
+  height: 100%;
   border-radius: 50%;
-  border: 1.5px solid rgba(232, 196, 106, 0.28);
-  border-top-color: #f0d48a;
-  box-shadow: 0 0 14px rgba(232, 186, 74, 0.28);
+  border: 2.5px solid rgba(232, 196, 106, 0.22);
+  border-top-color: #ffe7a8;
+  border-right-color: #d4b15a;
+  box-shadow:
+    0 0 16px rgba(232, 186, 74, 0.42),
+    inset 0 0 8px rgba(255, 226, 150, 0.18);
   animation: p2-splash-spin 0.95s linear infinite;
 }
 .p2-splash-skip {
@@ -3295,8 +3434,31 @@ html[data-theme="dark"] .tab-fab { box-shadow: 0 10px 22px rgba(0, 0, 0, 0.35), 
   border: 0;
 }
 @keyframes p2-splash-spin { to { transform: rotate(360deg); } }
+@keyframes p2-splash-float {
+  0%, 100% { transform: translateZ(22px) rotateX(4deg); }
+  50% { transform: translateZ(34px) rotateX(-2deg); }
+}
+@keyframes p2-splash-sheen {
+  0% { transform: translateX(-38%) rotate(8deg); opacity: 0.15; }
+  45% { opacity: 0.85; }
+  100% { transform: translateX(38%) rotate(8deg); opacity: 0.12; }
+}
+@keyframes p2-splash-rays {
+  from { opacity: 0.72; transform: translateZ(-80px) rotate(-1.5deg); }
+  to { opacity: 1; transform: translateZ(-80px) rotate(1.8deg); }
+}
+@keyframes p2-splash-mote {
+  0% { transform: translate3d(0, 8px, 0); opacity: 0; }
+  18% { opacity: 0.8; }
+  100% { transform: translate3d(12px, -46px, 0); opacity: 0; }
+}
 
 @media (prefers-reduced-motion: reduce) {
-  .p2-splash-ring { animation: none; border-top-color: rgba(232, 196, 106, 0.55); }
+  .p2-splash-ring i { animation: none; border-top-color: rgba(232, 196, 106, 0.55); }
+  .p2-splash-medallion,
+  .p2-splash-sheen,
+  .p2-splash-rays,
+  .p2-splash-dust i { animation: none; }
+  .p2-splash-stage { transform: none; }
   .p2-splash.is-leaving { transition: opacity 0.45s ease !important; }
 }
