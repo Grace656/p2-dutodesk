@@ -1,4 +1,4 @@
-const CACHE = "dutodesk-shell-v33";
+const CACHE = "dutodesk-shell-v34";
 const SHELL = [
   "/",
   "/index.html",
@@ -12,7 +12,13 @@ const SHELL = [
   "/theme.js",
   "/boot.js",
   "/badge.jpg",
-  "/badge-splash.png",
+  "/badge-splash.webp",
+  "/icon.png",
+  "/icon-192.png",
+  "/icon-512.webp",
+  "/icon-512-maskable.webp",
+  "/apple-touch-icon.png",
+  "/favicon.ico",
   "/manifest.json",
   "/fonts/ubuntu-400.woff2",
   "/fonts/ubuntu-500.woff2",
