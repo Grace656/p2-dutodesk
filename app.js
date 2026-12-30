@@ -300,7 +300,8 @@
       username: uname,
       role: profile && profile.role ? profile.role : "teacher",
       title: profile && profile.title ? profile.title : "Staff",
-      authId: authUser.id
+      authId: authUser.id,
+      teacherCode: profile && profile.teacher_code ? profile.teacher_code : ""
     };
     sessionStorage.setItem(SESSION, JSON.stringify(user));
     if (authUser.user_metadata && authUser.user_metadata.must_change_password === true) sessionStorage.setItem(MUST_KEY, "1");
@@ -510,7 +511,11 @@
   async function pullStaff() {
     const sb = sbClient();
     if (!sb) return false;
-    const { data, error } = await sb.from("staff_profiles").select("id, username, full_name, role, title").order("full_name");
+    let { data, error } = await sb.from("staff_profiles").select("id, username, full_name, role, title, teacher_code").order("full_name");
+    if (error && String(error.message || "").toLowerCase().indexOf("teacher_code") !== -1) {
+      const again = await sb.from("staff_profiles").select("id, username, full_name, role, title").order("full_name");
+      data = again.data; error = again.error;
+    }
     if (error || !data || !data.length) {
       if (error) window._cloudMsg = cloudErrorText(error, "Could not load the staff list from the school server.");
       return false;
@@ -521,7 +526,8 @@
       username: String(p.username || "").toLowerCase(),
       role: p.role || "teacher",
       title: p.title || "Staff",
-      authId: p.id
+      authId: p.id,
+      teacherCode: p.teacher_code || ""
     })));
     saveState(state);
     return true;
@@ -683,7 +689,8 @@
         username: uname,
         role: profile.role || "teacher",
         title: profile.title || "Staff",
-        authId: authUser.id
+        authId: authUser.id,
+        teacherCode: profile.teacher_code || ""
       };
       sessionStorage.setItem(SESSION, JSON.stringify(user));
       if (authUser.user_metadata && authUser.user_metadata.must_change_password === true) sessionStorage.setItem(MUST_KEY, "1");
@@ -1670,6 +1677,7 @@
       ];
     if (path === "/admin") return [{ id: "sec-enter", label: "Enter duty" }, { id: "sec-scan", label: "Scan" }];
     if (path === "/control") return [{ id: "sec-staff", label: "Staff" }, { id: "sec-data", label: "Data" }];
+    if (path === "/timetable") return [];
     return [{ id: "sec-overview", label: "My duty" }, { id: "sec-weeks", label: "My weeks" }, { id: "sec-cal", label: "Calendar" }];
   }
   function heroSlides() {
@@ -1683,6 +1691,8 @@
       title: fmtLong(todayISO()),
       text: route() === "/log"
         ? (activeTerm().label + " · Duty log" + (logWeek ? " · Week " + logWeek.week : ""))
+        : route() === "/timetable"
+        ? (activeTerm().label + " · Timetable" + (ttTab() === "publish" ? " · Publishing" : ""))
         : (now ? ("On campus week " + now.week + " · " + now.label) : (activeTerm().label + " · no live duty week today"))
     });
     if (upcoming) {
@@ -1774,7 +1784,7 @@
     const pills = pagePills();
     const slides = heroSlides();
     const first = user && user.name ? user.name.split(" ")[0] : "Staff";
-    return '<div class="app-shell desk-app' + (route() === "/log" ? " app-log" + (logTab() === "notes" ? " log-notes" : " log-chat") : "") + '">' +
+    return '<div class="app-shell desk-app' + (route() === "/log" ? " app-log" + (logTab() === "notes" ? " log-notes" : " log-chat") : "") + (route() === "/timetable" ? " app-tt" : "") + '">' +
       '<header class="desk-top"><img class="desk-avatar" src="badge.jpg" alt="">' +
       '<div class="desk-hello"><strong>Hello, ' + escapeHtml(first) + '</strong><span>' + escapeHtml(roleLabel(user)) + " · " + escapeHtml(TERM_NAMES[t.term] || "") + "</span></div>" +
       '<button type="button" class="desk-icon-btn term-chip-mini" id="term-open" aria-label="Change term">' + escapeHtml(String(t.year).slice(2)) + "</button>" +
@@ -1790,6 +1800,7 @@
         '<div class="menu-id"><img src="badge.jpg" alt="School badge" class="menu-badge"><h2>Duty Desk</h2><p>' + SCHOOL.fullName + "</p></div>" +
         '<div class="menu-who"><span class="menu-avatar">' + initials(user.name) + '</span><div><strong>' + escapeHtml(user.name) + '</strong><span class="menu-role">' + roleLabel(user) + "</span></div></div>" +
         '<nav class="menu-links">' +
+        '<a href="#/timetable">' + ICON.calendar + '<span>Timetable</span>' + ICON.chev + "</a>" +
         '<a href="#/news">' + ICON.bell + '<span>Announcements</span>' + ICON.chev + "</a>" +
         '<a href="#/calendar">' + ICON.calendar + '<span>Calendar</span>' + ICON.chev + "</a>" +
         (isEditor(user) ? '<a href="#/admin">' + ICON.person + '<span>Assign duty</span>' + ICON.chev + "</a>" : "") +
@@ -1840,6 +1851,7 @@
     }).join("") : '<tr><td colspan="4">You are not on the published rota for ' + escapeHtml(activeTerm().label) + ".</td></tr>";
 
     return '<div id="sec-overview">' + fpCardHtml() +
+      '<a class="tt-home" href="#/timetable"><div><b>Timetable</b><span>My lessons, whole school and exams</span></div><i>Open</i></a>' +
       '<div class="grid three"><div class="card"><h3>Today</h3><div class="stat">' + fmtLong(t) + '</div><p class="muted">' + (now ? "On campus week " + now.week + " · " + now.label : "Outside a published duty week.") + "</p></div>" +
       '<div class="card"><h3>Your next duty</h3>' + nextHtml + "</div>" +
       '<div class="card" id="sec-cal"><h3>Phone calendar</h3><p class="muted">Downloads an .ics file. Open it on your phone to add every duty week and planner date to Google Calendar. Each duty week carries three reminders the day before.</p><div class="btn-row"><button class="btn" id="sync-mine">Sync my dates</button><a class="btn ghost" href="#/calendar">Open calendar</a></div></div></div></div>' +
@@ -1962,7 +1974,10 @@
       '<div class="grid two"><div class="card"><label class="field"><span>Week</span><select id="week-sel">' +
       state.weeks.map((w) => '<option value="' + escapeHtml(w.id) + '"' + (w.id === week.id ? " selected" : "") + ">Week " + w.week + " · " + escapeHtml(w.label) + "</option>").join("") +
       '</select></label><div class="grid two"><label class="field"><span>Start</span><input type="date" id="w-start" value="' + week.start + '"></label><label class="field"><span>End</span><input type="date" id="w-end" value="' + week.end + '"></label></div><div class="grid two">' + col("day", "Day") + col("night", "Night") + "</div></div>" +
-      '<div class="card"><h3>Who may edit</h3><p>Kenneth, the Headteacher and Teacher Arch. Everyone else can view their weeks and the published rota for any year or term.</p><p class="muted">Signed in as ' + escapeHtml(user.name) + " · editing " + escapeHtml(t.label) + ".</p></div></div></div>" + resetCardHtml();
+      '<div class="card"><h3>Who may edit</h3><p>Kenneth, the Headteacher and Teacher Arch. Everyone else can view their weeks and the published rota for any year or term.</p><p class="muted">Signed in as ' + escapeHtml(user.name) + " · editing " + escapeHtml(t.label) + ".</p></div></div>" +
+      '<div class="card" style="margin-top:14px"><h3>Teacher codes</h3><p class="hint">These codes match lessons on the published timetable. Admins can change a code at any time.</p><div class="table-wrap"><table><thead><tr><th>Name</th><th>Code</th></tr></thead><tbody>' +
+      (state.staff || []).map((s) => "<tr><td>" + escapeHtml(s.name) + '</td><td><input class="tt-code-inp" data-id="' + escapeHtml(s.id) + '" maxlength="8" value="' + escapeHtml(s.teacherCode || "") + '" placeholder="code"></td></tr>').join("") +
+      "</tbody></table></div></div></div>" + resetCardHtml();
   }
 
   function resetCardHtml() {
@@ -2033,13 +2048,13 @@
 
   function controlView() {
     const rows = state.staff.map((s) =>
-      "<tr><td>" + escapeHtml(s.name) + "</td><td>" + escapeHtml(s.username) + '</td><td><select class="role-sel" data-id="' + escapeHtml(s.id) + '"><option value="teacher"' + (s.role === "teacher" ? " selected" : "") + '>teacher</option><option value="admin"' + (s.role === "admin" ? " selected" : "") + '>admin</option><option value="superadmin"' + (s.role === "superadmin" ? " selected" : "") + ">superadmin</option></select></td><td>" +
+      "<tr><td>" + escapeHtml(s.name) + "</td><td>" + escapeHtml(s.username) + '</td><td><input class="tt-code-inp" data-id="' + escapeHtml(s.id) + '" maxlength="8" value="' + escapeHtml(s.teacherCode || "") + '" placeholder="code"></td><td><select class="role-sel" data-id="' + escapeHtml(s.id) + '"><option value="teacher"' + (s.role === "teacher" ? " selected" : "") + '>teacher</option><option value="admin"' + (s.role === "admin" ? " selected" : "") + '>admin</option><option value="superadmin"' + (s.role === "superadmin" ? " selected" : "") + ">superadmin</option></select></td><td>" +
       (s.id !== user.id ? '<button class="btn small danger rm-staff" data-id="' + escapeHtml(s.id) + '">Remove</button>' : '<span class="chip head">you</span>') + "</td></tr>"
     ).join("");
     return '<div id="sec-staff"><div class="section-head"><div><h2 class="serif" style="margin:0">Full command of DutyDesk</h2><p class="muted">Manage the staff list and roles, export the official rota, or restore the stamped Term III 2026 sheet. Passwords are kept in Supabase only.</p></div></div>' +
       '<div class="grid two"><form class="card" id="staff-form"><h3>Add staff to the list</h3><label class="field"><span>Full name</span><input name="name" required></label><label class="field"><span>Username (optional)</span><input name="username" placeholder="auto from name"></label><label class="field"><span>First password</span><input name="password" type="password" minlength="10" required placeholder="At least 10 characters"></label><label class="field"><span>Role</span><select name="role"><option value="teacher">Teacher</option><option value="admin">Admin / duty office</option><option value="superadmin">Super Admin</option></select></label><button class="btn" type="submit">Add staff and sign-in</button><p class="hint">This creates their login and staff profile together. Give them the password privately. Use at least 10 characters, and do not use the username or a common password.</p><p class="ok" id="staff-note"></p><p class="error" id="staff-error" role="alert"></p></form>' +
       '<div class="card" id="sec-data"><h3>Dataset</h3><p class="muted">Passwords are kept only in Supabase and never shown here. Export JSON after you publish a new term so other devices can import it.</p><div class="btn-row"><button class="btn" id="export-json">Download JSON</button><label class="btn ghost">Import JSON<input type="file" id="import-json" accept="application/json" hidden></label><button class="btn danger" id="restore">Restore official rota</button></div></div></div>' +
-      '<div class="table-wrap" style="margin-top:16px"><table><thead><tr><th>Name</th><th>Username</th><th>Role</th><th></th></tr></thead><tbody>' + rows + "</tbody></table></div></div>";
+      '<div class="table-wrap" style="margin-top:16px"><table><thead><tr><th>Name</th><th>Username</th><th>Teacher code</th><th>Role</th><th></th></tr></thead><tbody>' + rows + "</tbody></table></div></div>";
   }
 
   function bind() {
@@ -3077,6 +3092,25 @@
         if (b2) { b2.disabled = false; b2.textContent = "Send broadcast"; }
       }
     };
+    document.querySelectorAll(".tt-code-inp").forEach((inp) => {
+      inp.onchange = async () => {
+        const sb = sbClient();
+        const person = (state.staff || []).find((s) => s.id === inp.dataset.id);
+        if (!sb || !person || !person.authId) return;
+        const TT = window.P2_TT;
+        const res = await sb.rpc("admin_set_teacher_code", { p_staff_id: person.authId, p_code: inp.value });
+        if (res.error) {
+          const msg = String((res.error && res.error.message) || "").toLowerCase();
+          window._cloudMsg = (msg.indexOf("does not exist") !== -1 || msg.indexOf("schema cache") !== -1 || msg.indexOf("could not find") !== -1)
+            ? "Teacher codes will save after the school server is updated."
+            : (res.error.message || "Could not save that teacher code.");
+          window._cloudKind = "warn";
+          render();
+        } else if (TT) {
+          person.teacherCode = TT.normCode(inp.value);
+        }
+      };
+    });
     const menuBtn = document.getElementById("menu-btn");
     if (menuBtn) menuBtn.onclick = () => { window._menuOpen = !window._menuOpen; window._termOpen = false; render(); };
     const menuScrim = document.getElementById("menu-scrim");
@@ -3508,6 +3542,512 @@
     };
   }
 
+
+  const TT = window.P2_TT;
+  function ttMissing(error) {
+    const msg = String((error && (error.message || error.code || error.details)) || "").toLowerCase();
+    return msg.indexOf("schema cache") !== -1 || msg.indexOf("42p01") !== -1 || msg.indexOf("does not exist") !== -1 || msg.indexOf("could not find") !== -1 || msg.indexOf("teacher_code") !== -1;
+  }
+  function myTeacherCode() {
+    const fromUser = user && (user.teacherCode || user.teacher_code);
+    if (fromUser) return TT.normCode(fromUser);
+    const me = (state.staff || []).find((s) => s.id === (user && user.id));
+    return TT.normCode(me && me.teacherCode);
+  }
+  function staffByCode(code) {
+    const c = TT.normCode(code);
+    if (!c) return null;
+    return (state.staff || []).find((s) => TT.normCode(s.teacherCode) === c) || null;
+  }
+  function teacherShown(code) {
+    const c = TT.normCode(code);
+    if (!c) return "";
+    const person = staffByCode(c);
+    return person ? person.name : ("Teacher code " + c);
+  }
+  function ttTab() {
+    const t = window._ttTab || "mine";
+    if (t === "publish" && !isEditor(user)) return "mine";
+    return t;
+  }
+  async function loadTimetables() {
+    const sb = sbClient();
+    window._ttReady = false;
+    window._ttMissing = false;
+    window._ttCodeMissing = false;
+    window._tt = window._tt || { olevel: null, alevel: null, exam: null, slots: [], papers: [], supervisors: {} };
+    if (!sb || !user) return;
+    const term = activeTerm().id;
+    const list = await sb.from("timetables").select("id, term_id, kind, title, date_start, date_end, subtitle, note, published_at").eq("term_id", term);
+    if (list.error) {
+      window._ttMissing = ttMissing(list.error);
+      window._ttReady = !window._ttMissing;
+      return;
+    }
+    const pack = { olevel: null, alevel: null, exam: null, slots: [], papers: [], supervisors: {} };
+    (list.data || []).forEach((row) => { pack[row.kind] = row; });
+    const ids = (list.data || []).map((r) => r.id);
+    if (ids.length) {
+      const slots = await sb.from("timetable_slots").select("timetable_id, day, class_code, period, subject, teacher_code, subject_2, teacher_code_2, room, raw_text").in("timetable_id", ids);
+      if (!slots.error) pack.slots = slots.data || [];
+      const papers = await sb.from("exam_papers").select("id, timetable_id, exam_date, session, class_code, papers, sort_order").in("timetable_id", ids).order("exam_date").order("sort_order");
+      if (!papers.error) pack.papers = papers.data || [];
+      const paperIds = (pack.papers || []).map((p) => p.id);
+      if (paperIds.length) {
+        const sup = await sb.from("exam_paper_supervisors").select("paper_id, staff_id").in("paper_id", paperIds);
+        const map = {};
+        (sup.data || []).forEach((r) => {
+          map[r.paper_id] = map[r.paper_id] || [];
+          map[r.paper_id].push(r.staff_id);
+        });
+        pack.supervisors = map;
+      }
+    }
+    window._tt = pack;
+    window._ttReady = true;
+    const codes = await sb.from("staff_profiles").select("id, teacher_code");
+    if (codes.error) window._ttCodeMissing = ttMissing(codes.error);
+    else {
+      (codes.data || []).forEach((p) => {
+        const person = (state.staff || []).find((s) => s.authId === p.id);
+        if (person) person.teacherCode = p.teacher_code || "";
+        if (user && user.authId === p.id) user.teacherCode = p.teacher_code || "";
+      });
+    }
+  }
+  function ttSlotsFor(kind) {
+    const table = window._tt && window._tt[kind];
+    if (!table) return [];
+    return ((window._tt && window._tt.slots) || []).filter((s) => s.timetable_id === table.id);
+  }
+  function cellHtml(slot) {
+    if (!slot || (!slot.subject && !slot.subject_2 && !slot.raw_text)) return '<span class="s">–</span>';
+    if (slot.subject_2) {
+      return '<span class="s">' + escapeHtml(slot.subject) + '</span><span class="s">' + escapeHtml(slot.subject_2) + '</span><span class="c">' + escapeHtml([slot.teacher_code, slot.teacher_code_2].filter(Boolean).join(" · ")) + "</span>";
+    }
+    if (slot.period === "night" || slot.period === "winter") {
+      return '<span class="s">' + escapeHtml([slot.subject, slot.teacher_code].filter(Boolean).join(" ")) + "</span>";
+    }
+    return '<span class="s">' + escapeHtml(slot.subject || slot.raw_text) + "</span>" + (slot.teacher_code ? '<span class="c">' + escapeHtml(slot.teacher_code) + "</span>" : "");
+  }
+  function ttSegHtml() {
+    const tab = ttTab();
+    const four = isEditor(user);
+    return '<div class="seg' + (four ? " four" : "") + '">' +
+      '<button type="button" data-tt="mine" class="' + (tab === "mine" ? "on" : "") + '">My lessons</button>' +
+      '<button type="button" data-tt="school" class="' + (tab === "school" ? "on" : "") + '">Whole school</button>' +
+      '<button type="button" data-tt="exams" class="' + (tab === "exams" ? "on" : "") + '">Exams</button>' +
+      (four ? '<button type="button" data-tt="publish" class="' + (tab === "publish" ? "on" : "") + '">Publish</button>' : "") +
+      "</div>";
+  }
+  function myLessonsHtml() {
+    const now = TT.kampalaNow();
+    const week = TT.weekDates(now.iso);
+    const day = window._ttDay || now.day;
+    const chosen = week.find((d) => d.n === day) || week[0];
+    const code = myTeacherCode();
+    const slots = ttSlotsFor("olevel").concat(ttSlotsFor("alevel")).filter((s) => TT.normCode(s.teacher_code) === code || TT.normCode(s.teacher_code_2) === code);
+    const todaySlots = slots.filter((s) => s.day === day).sort((a, b) => TT.PERIODS.findIndex((p) => p.id === a.period) - TT.PERIODS.findIndex((p) => p.id === b.period));
+    const lessons = todaySlots.filter((s) => s.period !== "night" && s.period !== "winter" || true);
+    const first = lessons[0] ? TT.PERIODS.find((p) => p.id === lessons[0].period) : null;
+    const last = lessons.length ? TT.PERIODS.find((p) => p.id === lessons[lessons.length - 1].period) : null;
+    let nextId = "";
+    if (day === now.day) {
+      const upcoming = lessons.find((s) => {
+        const p = TT.PERIODS.find((x) => x.id === s.period);
+        return p && p.endMin > now.minutes;
+      });
+      if (upcoming) nextId = upcoming.period + upcoming.class_code;
+    }
+    const prompt = !code
+      ? '<div class="card2 tt-code"><label>Your teacher code:</label><input id="tt-own-code" maxlength="8" placeholder="47" inputmode="text"><span>·</span><button type="button" id="tt-own-save">Save</button><p class="hint" id="tt-own-note" style="width:100%;margin:0"></p></div>'
+      : "";
+    const missing = window._ttMissing
+      ? '<div class="card2 miss"><p class="muted">Timetables will appear here after the school server is updated.</p></div>'
+      : "";
+    const days = '<div class="days">' + week.map((d) => '<button type="button" data-day="' + d.n + '" class="' + (d.n === day ? "on" : "") + '">' + d.short + "<small>" + d.dateNum + "</small></button>").join("") + "</div>";
+    const sum = '<div class="card2 sum"><div class="n"><b>' + lessons.length + '</b><span>LESSONS</span></div><div class="c"><b>' + escapeHtml(chosen.long + ", " + chosen.dateNum + " " + parseISO(chosen.iso).toLocaleDateString("en-GB", { month: "short" })) + "</b><span>" +
+      (first ? ("First lesson " + first.start.replace(/^0/, "") + " · Last ends " + last.end.replace(/^0/, "")) : "No lessons on this day") +
+      '</span></div>' + (code ? '<div class="code">Code ' + escapeHtml(code) + "</div>" : "") + "</div>";
+    const byPeriod = {};
+    lessons.forEach((s) => { byPeriod[s.period] = s; });
+    let tl = '<div class="tl">';
+    function lessonRow(period, slot) {
+      const p = TT.PERIODS.find((x) => x.id === period);
+      const isNext = slot && nextId === slot.period + slot.class_code;
+      const done = day === now.day && p && p.endMin <= now.minutes;
+      const mins = p ? Math.max(0, p.startMin - now.minutes) : 0;
+      const subj = slot ? TT.subjectName(TT.normCode(slot.teacher_code) === code ? slot.subject : slot.subject_2 || slot.subject) : "";
+      const cls = slot ? slot.class_code : "";
+      if (!slot) {
+        return '<div class="row slim free"><div class="t">' + escapeHtml(p.start.replace(/^0/, "")) + '</div><div class="dot"></div><div class="brk">FREE PERIOD<i style="background:#e1e7e3"></i><span class="tm">–' + escapeHtml(p.end.replace(/^0/, "")) + "</span></div></div>";
+      }
+      return '<div class="row' + (isNext ? " next" : "") + '"><div class="t">' + escapeHtml(p.start.replace(/^0/, "")) + "<br>" + escapeHtml(p.end.replace(/^0/, "")) + '</div><div class="dot"></div><div class="les' + (isNext ? " next" : "") + (done && !isNext ? " done" : "") + '"><div class="cls">' + escapeHtml(cls) + '</div><div class="m">' +
+        (isNext ? '<span class="nx">Next in ' + mins + " min</span>" : "") +
+        "<b>" + escapeHtml(subj || slot.raw_text) + "</b><span>" + escapeHtml(TT.seniorLabel(cls) + " · " + TT.levelOf(cls) + (period === "p3" ? " · double lesson" : "") + (period === "night" || period === "winter" ? " · Supervision" : "")) +
+        '</span></div><div class="rm">Room<b>' + escapeHtml(slot.room || "—") + "</b></div></div></div>";
+    }
+    tl += lessonRow("p1", byPeriod.p1);
+    tl += lessonRow("p2", byPeriod.p2);
+    tl += '<div class="row slim"><div class="t">10:40</div><div class="dot"></div><div class="brk">BREAK<i style="background:#f5e600"></i><span class="tm">–11:10</span></div></div>';
+    tl += lessonRow("p3", byPeriod.p3);
+    tl += '<div class="row slim"><div class="t">1:00</div><div class="dot"></div><div class="brk">LUNCH<i style="background:#8fcf9c"></i><span class="tm">–2:00</span></div></div>';
+    tl += lessonRow("p4", byPeriod.p4);
+    tl += lessonRow("p5", byPeriod.p5);
+    tl += '<div class="row slim"><div class="t">3:20</div><div class="dot"></div><div class="brk">SPORTS<i style="background:#9dbde6"></i><span class="tm">4:40</span></div></div>';
+    if (byPeriod.night) tl += lessonRow("night", byPeriod.night);
+    if (byPeriod.winter) tl += lessonRow("winter", byPeriod.winter);
+    tl += "</div>";
+    if (!code) tl = '<p class="hint" style="margin:0 16px 12px">Save your teacher code to see the lessons that match it.</p>' + tl;
+    return prompt + missing + days + sum + (window._ttMissing ? "" : tl);
+  }
+  function schoolHtml() {
+    const form = window._ttForm || "S5";
+    const streams = TT.STREAMS[form] || TT.STREAMS.S5;
+    const stream = streams.indexOf(window._ttStream) !== -1 ? window._ttStream : streams[streams.length - 1];
+    window._ttStream = stream;
+    const kind = form === "S5" || form === "S6" ? "alevel" : "olevel";
+    const slots = ttSlotsFor(kind).filter((s) => s.class_code === stream);
+    const now = TT.kampalaNow();
+    const tap = window._ttTap;
+    let grid = '<div class="gridwrap"><table class="g"><colgroup><col style="width:36px"><col style="width:51px"><col style="width:51px"><col style="width:12px"><col style="width:51px"><col style="width:12px"><col style="width:51px"><col style="width:51px"><col style="width:12px"><col style="width:51px"><col style="width:51px"></colgroup>';
+    grid += '<tr><th class="d">Day</th><th>Period 1<small>8:00–9:20</small></th><th>Period 2<small>9:20–10:40</small></th><th class="sep dvbrk"></th><th>Period 3<small>11:10–1:00</small></th><th class="sep dvlun"></th><th>Period 4<small>2:00–3:20</small></th><th>Period 5<small>3:20–4:40</small></th><th class="sep dvspo"></th><th>Night prep</th><th>Winter prep</th></tr>';
+    TT.DAYS.forEach((d) => {
+      grid += '<tr class="' + (d.n === now.day ? "today" : "") + '"><td class="d">' + d.short + "</td>";
+      function td(period, sep) {
+        if (sep) return '<td class="sep ' + sep + '"></td>';
+        const slot = slots.find((s) => s.day === d.n && s.period === period);
+        const empty = !slot || (!slot.subject && !slot.raw_text);
+        const on = tap && tap.day === d.n && tap.period === period;
+        return '<td class="p' + (empty ? " empty" : "") + (on ? " tap" : "") + '" data-day="' + d.n + '" data-period="' + period + '">' + cellHtml(slot) + "</td>";
+      }
+      grid += td("p1") + td("p2") + td("", "dvbrk") + td("p3") + td("", "dvlun") + td("p4") + td("p5") + td("", "dvspo") + td("night") + td("winter") + "</tr>";
+    });
+    grid += "</table></div>";
+    let detail = "";
+    if (tap) {
+      const slot = slots.find((s) => s.day === tap.day && s.period === tap.period);
+      const p = TT.PERIODS.find((x) => x.id === tap.period);
+      const day = TT.DAYS.find((x) => x.n === tap.day);
+      const code = slot && slot.teacher_code;
+      const person = staffByCode(code);
+      detail = '<div class="card2 detail"><div class="k"><b>' + escapeHtml(stream) + "</b><span>" + escapeHtml(day ? day.short : "") + '</span></div><div class="m"><small>' +
+        escapeHtml((p ? p.start.replace(/^0/, "") + " – " + p.end.replace(/^0/, "") + " · " + p.label : "")) + "</small><b>" +
+        escapeHtml(slot ? TT.subjectName(slot.subject || slot.raw_text) : "Free") + "</b><span>" +
+        (code ? '<span class="av">' + escapeHtml(person ? initials(person.name) : code) + "</span>" + escapeHtml(teacherShown(code)) : "No teacher on this cell") +
+        (slot && slot.subject_2 ? "<br>" + escapeHtml(TT.subjectName(slot.subject_2) + " · " + teacherShown(slot.teacher_code_2)) : "") +
+        "</span></div></div>";
+    }
+    const missing = window._ttMissing ? '<div class="card2 miss"><p class="muted">The whole-school timetable will appear after the school server is updated.</p></div>' : "";
+    return missing +
+      '<div class="pick"><div class="lbl">Class</div><div class="chips">' + TT.FORMS.map((f) => '<button type="button" data-form="' + f + '" class="' + (f === form ? "on" : "") + '">' + f + "</button>").join("") + "</div></div>" +
+      '<div class="pick"><div class="lbl">Stream</div><div class="chips st">' + streams.map((s) => '<button type="button" data-stream="' + s + '" class="' + (s === stream ? "on" : "") + '">' + s + "</button>").join("") + "</div></div>" +
+      '<div class="gh"><b>' + escapeHtml(stream) + ' · Week view</b><span>Swipe for more ›</span></div>' +
+      grid +
+      '<div class="legend"><span><i style="background:#f5e600"></i>Break</span><span><i style="background:#bfe0c6"></i>Lunch</span><span><i style="background:#c3d7f0"></i>Sports</span><span><i style="background:#005c2d"></i>Tapped</span></div>' +
+      detail;
+  }
+  function examsHtml() {
+    const exam = window._tt && window._tt.exam;
+    const papers = ((window._tt && window._tt.papers) || []).filter((p) => exam && p.timetable_id === exam.id);
+    const onlyMine = !!window._ttMine;
+    const form = window._ttExamForm || "";
+    const myId = user && user.authId;
+    const missing = window._ttMissing ? '<div class="card2 miss"><p class="muted">The exam timetable will appear after the school server is updated.</p></div>' : "";
+    if (!exam) {
+      return missing + '<div class="card2 miss"><p class="muted">No exam timetable has been published for this term yet.</p></div>';
+    }
+    const dates = [];
+    papers.forEach((p) => { if (dates.indexOf(p.exam_date) === -1) dates.push(p.exam_date); });
+    dates.sort();
+    function supervisorsOf(paper) {
+      const ids = ((window._tt && window._tt.supervisors) || {})[paper.id] || [];
+      return ids.map((id) => (state.staff || []).find((s) => s.authId === id)).filter(Boolean);
+    }
+    function classMatch(code) {
+      if (!form) return true;
+      return code === form || TT.formOf(code) === form;
+    }
+    let html = missing +
+      '<div class="card2 x-title"><div class="x-kicker">Exam timetable · S1–S6</div><h3>' + escapeHtml(exam.title || "Exam timetable") + "</h3><p>" +
+      escapeHtml(TT.fmtRange(exam.date_start, exam.date_end)) + "</p>" +
+      (exam.subtitle ? '<p class="x-sub">' + escapeHtml(exam.subtitle) + "</p>" : "") + "</div>" +
+      '<div class="x-filters"><div class="x-filterline"><button type="button" data-examall="1" class="' + (!onlyMine && !form ? "on" : "") + '">All classes</button><button type="button" data-mine="1" class="' + (onlyMine ? "on" : "") + '">Only mine</button></div>' +
+      '<div class="x-filterline classes">' + TT.FORMS.map((f) => '<button type="button" data-examform="' + f + '" class="' + (form === f ? "on" : "") + '">' + f + "</button>").join("") + "</div></div>";
+    dates.forEach((iso) => {
+      html += '<section class="card2 x-day"><div class="x-dayhead"><h3>' + escapeHtml(TT.fmtExamDate(iso)) + '</h3><span>3 sessions</span></div>';
+      TT.SESSIONS.forEach((ses) => {
+        html += '<div class="x-session"><div class="x-sh"><b>' + ses.label + '</b><span class="mono">' + ses.time + "</span></div>";
+        const rows = papers.filter((p) => p.exam_date === iso && p.session === ses.id && classMatch(p.class_code));
+        function paintExamRow(paper, cls) {
+          if (!paper) {
+            if (onlyMine) return;
+            html += '<div class="x-row empty"><span class="x-cls">' + escapeHtml(cls) + '</span><div class="x-body"><div class="x-paper">– No paper</div></div></div>';
+            return;
+          }
+          const sups = supervisorsOf(paper);
+          const mine = !!(myId && sups.some((s) => s.authId === myId));
+          if (onlyMine && !mine) return;
+          html += '<div class="x-row' + (mine ? " mine" : "") + '"><span class="x-cls">' + escapeHtml(paper.class_code) + '</span><div class="x-body"><div class="x-paper"><span>' + escapeHtml(paper.papers) + "</span>" +
+            (mine ? '<span class="x-you">You</span>' : "") + "</div>" +
+            (sups.length ? '<div class="x-sup">Supervisors: <b>' + escapeHtml(sups.map((s) => s.name).join(", ")) + "</b></div>" : '<div class="x-sup unset">Supervisors: not set</div>') +
+            "</div></div>";
+        }
+        if (rows.length) rows.forEach((paper) => paintExamRow(paper, paper.class_code));
+        else if (!onlyMine) TT.FORMS.filter((cls) => !form || cls === form).forEach((cls) => paintExamRow(null, cls));
+        html += "</div>";
+      });
+      html += "</section>";
+    });
+    if (exam.note) html += '<div class="card2 x-note"><h3>Notes</h3><p><b>NB:</b> ' + escapeHtml(exam.note.replace(/^NB:\s*/i, "")) + "</p></div>";
+    return html;
+  }
+  function publishHtml() {
+    const kind = window._ttPubKind || "olevel";
+    const draft = window._ttDraft;
+    const src = window._ttSource;
+    let html = '<div class="card2 step"><h3><i>1</i>Add the timetable</h3><div class="two">' +
+      '<label class="ub a"><input type="file" id="tt-camera" accept="image/*" capture="environment" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M4 8h3l2-3h6l2 3h3a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1z"/><circle cx="12" cy="13" r="3.5"/></svg><span>Take photo</span><small>Use the camera</small></label>' +
+      '<label class="ub b"><input type="file" id="tt-file" accept="image/*,application/pdf" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M12 16V4"/><path d="M7 9l5-5 5 5"/><path d="M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3"/></svg><span>Upload photo or PDF</span><small>From your phone</small></label></div>' +
+      (src ? '<div class="src"><div class="m"><b>' + escapeHtml(src.name) + "</b><span>" + escapeHtml(src.note || "Ready to check") + '</span></div><span class="ok">' + escapeHtml(src.ok || "Added") + "</span></div>" : "") +
+      '<p class="hint" id="tt-ocr-note">' + escapeHtml(window._ttOcrNote || "") + "</p>" +
+      '<div class="btn-row" style="margin-top:8px"><button class="btn ghost" type="button" id="tt-manual">Enter by hand</button></div></div>';
+    html += '<div class="card2 step"><h3><i>2</i>What is it?</h3><div class="types">' +
+      '<button type="button" class="ty' + (kind === "olevel" ? " on" : "") + '" data-kind="olevel"><i></i>Teaching timetable · O level<small>S1 – S4</small></button>' +
+      '<button type="button" class="ty' + (kind === "alevel" ? " on" : "") + '" data-kind="alevel"><i></i>Teaching timetable · A level<small>S5 – S6</small></button>' +
+      '<button type="button" class="ty' + (kind === "exam" ? " on" : "") + '" data-kind="exam"><i></i>Exam timetable<small>Papers and supervisors</small></button></div></div>';
+    html += '<div class="card2 step"><h3><i>3</i>Check before publishing<small>Tap a cell to fix it</small></h3>';
+    if (kind === "exam") html += examDraftHtml(draft && draft.kind === "exam" ? draft : TT.emptyExamDraft());
+    else html += teachingDraftHtml(draft && draft.kind === kind ? draft : TT.emptyTeachingDraft(kind));
+    html += "</div>";
+    html += '<button class="pub" type="button" id="tt-publish">Publish timetable</button><p class="pubnote">Staff are notified when it is published.</p><p class="error" id="tt-pub-err"></p><p class="ok" id="tt-pub-ok"></p>';
+    if (window._ttMissing) html = '<div class="card2 miss"><p class="muted">Publishing will work after the timetable tables are applied on the school server. You can still read a photo and check the table.</p></div>' + html;
+    return html;
+  }
+  function teachingDraftHtml(draft) {
+    const edit = window._ttEdit;
+    let unclear = 0;
+    let table = '<div style="overflow:auto"><table class="pv"><tr><th>Day</th><th>Class</th><th>8:00–9:20</th><th>9:20–10:40</th><th>11:10–1:00</th><th>2:00–3:20</th><th>3:20–4:40</th><th>Night</th><th>Winter</th></tr>';
+    TT.DAYS.forEach((d) => {
+      const rows = draft.rows.filter((r) => r.day === d.n);
+      rows.forEach((row, idx) => {
+        table += "<tr>";
+        if (idx === 0) table += '<td class="d" rowspan="' + rows.length + '">' + d.short + "</td>";
+        table += '<td class="d">' + escapeHtml(row.class_code) + "</td>";
+        TT.PERIODS.forEach((p) => {
+          const cell = row.cells[p.id] || {};
+          if (cell.unclear) unclear++;
+          const text = cell.raw_text || [cell.subject, cell.teacher_code, cell.subject_2, cell.teacher_code_2].filter(Boolean).join(" ");
+          table += '<td class="pickcell' + (cell.unclear ? " u" : "") + '" data-day="' + row.day + '" data-class="' + row.class_code + '" data-period="' + p.id + '">' + escapeHtml(text).replace(/\n/g, "<br>") + "</td>";
+        });
+        table += "</tr>";
+      });
+    });
+    table += "</table></div>";
+    table += '<div class="btn-row" style="margin-top:8px"><button class="btn small ghost" type="button" id="tt-add-row">Add a class row</button></div>';
+    if (unclear) table += '<div class="pvnote"><span><b>' + unclear + " cells are unclear</b> and marked yellow. Check them against your photo before publishing.</span></div>";
+    if (edit) {
+      table += '<div class="edit-pop"><label>' + escapeHtml(edit.label) + '</label><input id="tt-edit-val" value="' + escapeHtml(edit.value) + '"><button type="button" id="tt-edit-save">Save</button></div>';
+    }
+    return table;
+  }
+  function examDraftHtml(draft) {
+    let html = '<label class="field"><span>Title</span><input id="tt-exam-title" maxlength="120" value="' + escapeHtml(draft.title || "") + '"></label>' +
+      '<div class="grid two"><label class="field"><span>From</span><input type="date" id="tt-exam-start" value="' + escapeHtml(draft.date_start || "") + '"></label>' +
+      '<label class="field"><span>To</span><input type="date" id="tt-exam-end" value="' + escapeHtml(draft.date_end || "") + '"></label></div>' +
+      '<label class="field"><span>NB note</span><textarea id="tt-exam-note" maxlength="500">' + escapeHtml(draft.note || "") + "</textarea></label>";
+    html += '<div class="btn-row"><button class="btn small" type="button" id="tt-add-paper">Add a paper</button></div>';
+    (draft.papers || []).forEach((p, i) => {
+      html += '<div class="card" style="margin-top:8px;padding:10px"><div class="grid two"><label class="field"><span>Date</span><input type="date" data-pi="' + i + '" class="tt-p-date" value="' + escapeHtml(p.exam_date || "") + '"></label>' +
+        '<label class="field"><span>Session</span><select data-pi="' + i + '" class="tt-p-ses"><option value="morning"' + (p.session === "morning" ? " selected" : "") + '>Morning 8 AM</option><option value="afternoon"' + (p.session === "afternoon" ? " selected" : "") + '>Afternoon 2 PM</option><option value="night"' + (p.session === "night" ? " selected" : "") + ">Night prep 7 PM</option></select></label></div>" +
+        '<div class="grid two"><label class="field"><span>Class</span><select data-pi="' + i + '" class="tt-p-cls">' + TT.EXAM_CLASSES.map((c) => '<option' + (c === p.class_code ? " selected" : "") + ">" + c + "</option>").join("") + "</select></label>" +
+        '<label class="field"><span>Paper(s)</span><input data-pi="' + i + '" class="tt-p-paper" maxlength="160" value="' + escapeHtml(p.papers || "") + '"></label></div>' +
+        '<label class="field"><span>Supervisors</span><select multiple data-pi="' + i + '" class="tt-p-sup" size="4">' +
+        (state.staff || []).map((s) => '<option value="' + escapeHtml(s.authId || "") + '"' + ((p.supervisors || []).indexOf(s.authId) !== -1 ? " selected" : "") + ">" + escapeHtml(s.name) + "</option>").join("") +
+        '</select></label><button class="btn small danger tt-p-del" data-pi="' + i + '" type="button">Remove paper</button></div>';
+    });
+    return html;
+  }
+  function timetableView() {
+    if (!TT) return '<p class="muted">Timetable helper failed to load.</p>';
+    const tab = ttTab();
+    let body = myLessonsHtml();
+    if (tab === "school") body = schoolHtml();
+    else if (tab === "exams") body = examsHtml();
+    else if (tab === "publish") body = publishHtml();
+    return '<div class="tt">' + ttSegHtml() + body + "</div>";
+  }
+  function bindTimetable() {
+    if (route() !== "/timetable" || !TT) return;
+    document.querySelectorAll(".tt .seg button").forEach((b) => b.onclick = () => { window._ttTab = b.dataset.tt; window._deskScrollTop = 0; render(); });
+    document.querySelectorAll(".tt .days button").forEach((b) => b.onclick = () => { window._ttDay = Number(b.dataset.day); render(); });
+    document.querySelectorAll(".tt .chips button[data-form]").forEach((b) => b.onclick = () => { window._ttForm = b.dataset.form; window._ttStream = (TT.STREAMS[b.dataset.form] || [])[0]; window._ttTap = null; render(); });
+    document.querySelectorAll(".tt .chips button[data-stream]").forEach((b) => b.onclick = () => { window._ttStream = b.dataset.stream; window._ttTap = null; render(); });
+    document.querySelectorAll(".tt table.g td.p").forEach((td) => td.onclick = () => { window._ttTap = { day: Number(td.dataset.day), period: td.dataset.period }; render(); });
+    document.querySelectorAll("[data-examall]").forEach((b) => b.onclick = () => { window._ttMine = false; window._ttExamForm = ""; render(); });
+    document.querySelectorAll("[data-mine]").forEach((b) => b.onclick = () => { window._ttMine = true; render(); });
+    document.querySelectorAll("[data-examform]").forEach((b) => b.onclick = () => { window._ttExamForm = b.dataset.examform; window._ttMine = false; render(); });
+    const ownSave = document.getElementById("tt-own-save");
+    if (ownSave) ownSave.onclick = async () => {
+      const note = document.getElementById("tt-own-note");
+      const code = TT.normCode((document.getElementById("tt-own-code") || {}).value);
+      const sb = sbClient();
+      if (!code) { if (note) note.textContent = "Enter your teacher code."; return; }
+      if (!sb) { if (note) note.textContent = "The school server could not be reached."; return; }
+      const res = await sb.rpc("set_own_teacher_code", { p_code: code });
+      if (res.error) {
+        if (note) note.textContent = ttMissing(res.error) ? "Teacher codes will save after the school server is updated." : (res.error.message || "Could not save that code.");
+        return;
+      }
+      user.teacherCode = code;
+      const me = (state.staff || []).find((s) => s.id === user.id);
+      if (me) me.teacherCode = code;
+      render();
+    };
+    document.querySelectorAll(".tt .ty").forEach((b) => b.onclick = () => { window._ttPubKind = b.dataset.kind; window._ttDraft = null; render(); });
+    const cam = document.getElementById("tt-camera");
+    const file = document.getElementById("tt-file");
+    async function takeFile(f) {
+      if (!f) return;
+      window._ttOcrNote = "Reading the page… keep this screen open.";
+      window._ttSource = { name: f.name || "Photo", note: "Reading automatically", ok: "…" };
+      render();
+      try {
+        const draft = await TT.readSource(f, window._ttPubKind || "olevel", (n, t) => {
+          window._ttOcrNote = "Reading cell " + n + " of " + t + "…";
+        });
+        window._ttDraft = draft;
+        window._ttSource = { name: f.name || "Photo", note: draft.sourceKind === "pdf" ? "PDF · read automatically" : "Photo · read automatically", ok: "Read" };
+        window._ttOcrNote = "";
+      } catch (err) {
+        window._ttOcrNote = "Could not read that file. Enter the timetable by hand.";
+        window._ttSource = { name: f.name || "Photo", note: "Could not read", ok: "Check" };
+      }
+      render();
+    }
+    if (cam) cam.onchange = () => takeFile(cam.files && cam.files[0]);
+    if (file) file.onchange = () => takeFile(file.files && file.files[0]);
+    const manual = document.getElementById("tt-manual");
+    if (manual) manual.onclick = () => {
+      const kind = window._ttPubKind || "olevel";
+      window._ttDraft = kind === "exam" ? TT.emptyExamDraft() : TT.emptyTeachingDraft(kind);
+      window._ttSource = { name: "Typed by hand", note: "No photo", ok: "Manual" };
+      render();
+    };
+    document.querySelectorAll(".tt table.pv td.pickcell").forEach((td) => td.onclick = () => {
+      window._ttEdit = { day: Number(td.dataset.day), class_code: td.dataset.class, period: td.dataset.period, label: td.dataset.class + " · " + td.dataset.period, value: td.textContent };
+      render();
+    });
+    const editSave = document.getElementById("tt-edit-save");
+    if (editSave) editSave.onclick = () => {
+      const draft = window._ttDraft;
+      const edit = window._ttEdit;
+      if (!draft || !edit) return;
+      const row = draft.rows.find((r) => r.day === edit.day && r.class_code === edit.class_code);
+      if (row) {
+        const parsed = TT.parseCell((document.getElementById("tt-edit-val") || {}).value || "");
+        row.cells[edit.period] = { subject: parsed.subject, teacher_code: parsed.teacher_code, subject_2: parsed.subject_2, teacher_code_2: parsed.teacher_code_2, raw_text: parsed.raw_text, unclear: false };
+      }
+      window._ttEdit = null;
+      render();
+    };
+    const addRow = document.getElementById("tt-add-row");
+    if (addRow) addRow.onclick = () => {
+      const kind = window._ttPubKind || "olevel";
+      if (!window._ttDraft || window._ttDraft.kind !== kind) window._ttDraft = TT.emptyTeachingDraft(kind);
+      const classes = TT.classesFor(kind);
+      const cells = {};
+      TT.PERIODS.forEach((p) => { cells[p.id] = { subject: "", teacher_code: "", subject_2: "", teacher_code_2: "", raw_text: "", unclear: false }; });
+      window._ttDraft.rows.push({ day: 1, class_code: classes[0], cells: cells });
+      render();
+    };
+    function syncExamDraft() {
+      const draft = window._ttDraft && window._ttDraft.kind === "exam" ? window._ttDraft : TT.emptyExamDraft();
+      draft.title = (document.getElementById("tt-exam-title") || {}).value || draft.title;
+      draft.date_start = (document.getElementById("tt-exam-start") || {}).value || draft.date_start;
+      draft.date_end = (document.getElementById("tt-exam-end") || {}).value || draft.date_end;
+      draft.note = (document.getElementById("tt-exam-note") || {}).value || draft.note;
+      document.querySelectorAll(".tt-p-date").forEach((el) => { if (draft.papers[el.dataset.pi]) draft.papers[el.dataset.pi].exam_date = el.value; });
+      document.querySelectorAll(".tt-p-ses").forEach((el) => { if (draft.papers[el.dataset.pi]) draft.papers[el.dataset.pi].session = el.value; });
+      document.querySelectorAll(".tt-p-cls").forEach((el) => { if (draft.papers[el.dataset.pi]) draft.papers[el.dataset.pi].class_code = el.value; });
+      document.querySelectorAll(".tt-p-paper").forEach((el) => { if (draft.papers[el.dataset.pi]) draft.papers[el.dataset.pi].papers = el.value; });
+      document.querySelectorAll(".tt-p-sup").forEach((el) => {
+        if (!draft.papers[el.dataset.pi]) return;
+        draft.papers[el.dataset.pi].supervisors = Array.from(el.selectedOptions).map((o) => o.value).filter(Boolean);
+      });
+      window._ttDraft = draft;
+      return draft;
+    }
+    const addPaper = document.getElementById("tt-add-paper");
+    if (addPaper) addPaper.onclick = () => {
+      const draft = syncExamDraft();
+      draft.papers.push({ exam_date: draft.date_start || todayISO(), session: "morning", class_code: "S1", papers: "", supervisors: [] });
+      render();
+    };
+    document.querySelectorAll(".tt-p-del").forEach((b) => b.onclick = () => {
+      const draft = syncExamDraft();
+      draft.papers.splice(Number(b.dataset.pi), 1);
+      render();
+    });
+    const pub = document.getElementById("tt-publish");
+    if (pub) pub.onclick = async () => {
+      const err = document.getElementById("tt-pub-err");
+      const ok = document.getElementById("tt-pub-ok");
+      if (err) err.textContent = "";
+      if (ok) ok.textContent = "";
+      if (!isEditor(user)) { if (err) err.textContent = "Only admins can publish a timetable."; return; }
+      const kind = window._ttPubKind || "olevel";
+      const sb = sbClient();
+      if (!sb) { if (err) err.textContent = "The school server could not be reached."; return; }
+      let payload;
+      if (kind === "exam") {
+        const draft = syncExamDraft();
+        payload = {
+          p_term_id: activeTerm().id, p_kind: "exam", p_title: draft.title || "Exam timetable",
+          p_date_start: draft.date_start || null, p_date_end: draft.date_end || null,
+          p_subtitle: draft.subtitle || "", p_note: draft.note || "", p_slots: [],
+          p_papers: (draft.papers || []).filter((p) => p.papers).map((p, i) => ({
+            exam_date: p.exam_date, session: p.session, class_code: p.class_code, papers: p.papers, sort_order: i, supervisors: p.supervisors || []
+          }))
+        };
+      } else {
+        const draft = window._ttDraft || TT.emptyTeachingDraft(kind);
+        payload = {
+          p_term_id: activeTerm().id, p_kind: kind,
+          p_title: kind === "alevel" ? "A level teaching timetable" : "O level teaching timetable",
+          p_date_start: null, p_date_end: null, p_subtitle: "", p_note: "",
+          p_slots: TT.draftToSlots(draft), p_papers: []
+        };
+      }
+      const res = await sb.rpc("publish_timetable", payload);
+      if (res.error) {
+        if (err) err.textContent = ttMissing(res.error) ? "The school server does not have timetable tables yet. Ask for the migration to be applied." : (res.error.message || "Could not publish.");
+        return;
+      }
+      const title = kind === "exam" ? "New exam timetable published" : "New teaching timetable published";
+      try {
+        await sb.functions.invoke(BROADCAST_FUNCTION, { body: { action: "send", title: title, body: title + " for " + activeTerm().label + ".", category: "General" } });
+      } catch (e) {}
+      if (ok) ok.textContent = "Published. Staff have been notified.";
+      await loadTimetables();
+    };
+    document.querySelectorAll(".tt-code-inp").forEach((inp) => {
+      inp.onchange = async () => {
+        const sb = sbClient();
+        const person = (state.staff || []).find((s) => s.id === inp.dataset.id);
+        if (!sb || !person || !person.authId) return;
+        const res = await sb.rpc("admin_set_teacher_code", { p_staff_id: person.authId, p_code: inp.value });
+        if (res.error) {
+          window._cloudMsg = ttMissing(res.error) ? "Teacher codes will save after the school server is updated." : (res.error.message || "Could not save that teacher code.");
+          window._cloudKind = "warn";
+        } else {
+          person.teacherCode = TT.normCode(inp.value);
+        }
+      };
+    });
+  }
+
+
   function render() {
     closeChatOverlays();
     if (!user) {
@@ -3536,8 +4076,22 @@
     else if (path === "/admin") inner = isEditor(user) ? adminView() : homeView();
     else if (path === "/control") inner = isSuper(user) ? controlView() + resetCardHtml() : homeView();
     else if (path === "/news") inner = newsView();
+    else if (path === "/timetable") inner = timetableView();
     root.innerHTML = shell(inner);
     bind();
+    bindTimetable();
+    if (path === "/timetable" && !window._ttFetch) {
+      window._ttFetch = true;
+      loadTimetables().then(function () {
+        if (route() !== "/timetable") return;
+        const keep = window._deskScrollTop || 0;
+        root.innerHTML = shell(timetableView());
+        bind();
+        bindTimetable();
+        const scroller = document.getElementById("desk-scroll");
+        if (scroller) scroller.scrollTop = keep;
+      }).catch(function () {});
+    }
     if (path === "/news" && !window._newsFetch) {
       window._newsFetch = true;
       loadBroadcasts().then(function () {
@@ -3616,6 +4170,7 @@
     window._termOpen = false;
     window._deskScrollTop = 0;
     window._newsFetch = false;
+    window._ttFetch = false;
     const sb = sbClient();
     if (sb && window._deskPresence) {
       try { window._deskPresence.untrack(); sb.removeChannel(window._deskPresence); } catch (e) {}
