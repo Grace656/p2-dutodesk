@@ -3,7 +3,7 @@
   "private": true,
   "description": "Duty Desk staff app for Plus Two High School, Bushenyi.",
   "scripts": {
-    "test": "node --check app.js && node --check timetable.js && node --check lessons.js && node --check data.js && node --check sw.js && node --check boot.js && node --check theme.js && playwright test",
+    "test": "node --check app.js && node --check timetable.js && node --check lessons.js && node --check splash.js && node --check data.js && node --check sw.js && node --check boot.js && node --check theme.js && playwright test",
     "test:e2e": "playwright test"
   },
   "devDependencies": {

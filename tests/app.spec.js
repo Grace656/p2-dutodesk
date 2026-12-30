@@ -26,13 +26,19 @@ async function openApp(page, opts) {
   return errors;
 }
 
+async function waitSplashGone(page) {
+  await expect(page.locator("#p2-splash")).toBeHidden({ timeout: 8000 });
+}
+
 async function waitDesk(page) {
+  await waitSplashGone(page);
   await expect(page.locator(".desk-hello strong")).toBeVisible({ timeout: 15000 });
 }
 
 test("login screen renders", async ({ page }) => {
   const errors = await openApp(page, { loggedOut: true });
   await page.goto(BASE + "/");
+  await waitSplashGone(page);
   await expect(page.getByRole("heading", { name: "Staff Login" })).toBeVisible();
   await expect(page.locator("#login-user")).toBeVisible();
   await expect(page.locator("#login-pass")).toBeVisible();
