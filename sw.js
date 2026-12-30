@@ -1,4 +1,4 @@
-const CACHE = "dutodesk-shell-v31";
+const CACHE = "dutodesk-shell-v32";
 const SHELL = [
   "/",
   "/index.html",
