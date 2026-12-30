@@ -301,13 +301,19 @@
       role: profile && profile.role ? profile.role : "teacher",
       title: profile && profile.title ? profile.title : "Staff",
       authId: authUser.id,
-      teacherCode: profile && profile.teacher_code ? profile.teacher_code : ""
+      teacherCode: profile && profile.teacher_code ? profile.teacher_code : "",
+      avatarPath: profile && profile.avatar_path ? profile.avatar_path : ""
     };
     sessionStorage.setItem(SESSION, JSON.stringify(user));
     if (authUser.user_metadata && authUser.user_metadata.must_change_password === true) sessionStorage.setItem(MUST_KEY, "1");
     else sessionStorage.removeItem(MUST_KEY);
     await pullCloud();
     await pullStaff();
+    await probeAvatars();
+    await loadBroadcasts();
+    await loadTimetables();
+    await hydrateAvatars();
+    window._bootReady = true;
     go("/");
     render();
   }
@@ -511,7 +517,14 @@
   async function pullStaff() {
     const sb = sbClient();
     if (!sb) return false;
-    let { data, error } = await sb.from("staff_profiles").select("id, username, full_name, role, title, teacher_code").order("full_name");
+    let { data, error } = await sb.from("staff_profiles").select("id, username, full_name, role, title, teacher_code, avatar_path").order("full_name");
+    if (error && /avatar_path/i.test(String(error.message || ""))) {
+      window._avatarReady = false;
+      const againA = await sb.from("staff_profiles").select("id, username, full_name, role, title, teacher_code").order("full_name");
+      data = againA.data; error = againA.error;
+    } else if (!error) {
+      window._avatarReady = true;
+    }
     if (error && String(error.message || "").toLowerCase().indexOf("teacher_code") !== -1) {
       const again = await sb.from("staff_profiles").select("id, username, full_name, role, title").order("full_name");
       data = again.data; error = again.error;
@@ -527,7 +540,8 @@
       role: p.role || "teacher",
       title: p.title || "Staff",
       authId: p.id,
-      teacherCode: p.teacher_code || ""
+      teacherCode: p.teacher_code || "",
+      avatarPath: p.avatar_path || ""
     })));
     saveState(state);
     return true;
@@ -690,7 +704,8 @@
         role: profile.role || "teacher",
         title: profile.title || "Staff",
         authId: authUser.id,
-        teacherCode: profile.teacher_code || ""
+        teacherCode: profile.teacher_code || "",
+        avatarPath: profile.avatar_path || ""
       };
       sessionStorage.setItem(SESSION, JSON.stringify(user));
       if (authUser.user_metadata && authUser.user_metadata.must_change_password === true) sessionStorage.setItem(MUST_KEY, "1");
@@ -732,9 +747,114 @@
     if (isEditor(u)) return "Admin";
     return "Teacher";
   }
+  function profileRoleLine(u) {
+    const seen = {};
+    const parts = [];
+    [roleLabel(u), u && u.title].forEach(function (chunk) {
+      String(chunk || "").split("·").forEach(function (bit) {
+        const text = bit.trim();
+        const key = text.toLowerCase();
+        if (!text || seen[key]) return;
+        seen[key] = true;
+        parts.push(text);
+      });
+    });
+    return parts.join(" · ");
+  }
+  const QA_ICON = {
+    megaphone: '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10v4h3l7 4V6L7 10H4z"/><path d="M18 9.5a4 4 0 0 1 0 5"/></svg>',
+    grid: '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="5" width="16" height="15" rx="2"/><path d="M4 10h16M9 5v15M15 5v15"/></svg>',
+    clipboard: '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="5" width="12" height="15" rx="2"/><path d="M9 5V4h6v1"/><path d="M9 11h6M9 15h4"/></svg>',
+    userPlus: '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="8" r="3"/><path d="M3.5 19c0-3 2.5-5 5.5-5s5.5 2 5.5 5"/><path d="M17 8v6M14 11h6"/></svg>',
+    note: '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19h4L19 9a2.1 2.1 0 0 0-3-3L6 16z"/><path d="M14.5 7.5l3 3"/></svg>',
+    chat: '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 6h14a1 1 0 0 1 1 1v8a1 1 0 0 1-1 1H9l-4 3v-3H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1z"/></svg>',
+    clock: '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8"/><path d="M12 8v4l3 2"/></svg>'
+  };
   function initials(name) {
     const parts = String(name || "").trim().split(/\s+/).filter(Boolean);
     return ((parts[0] || "")[0] || "") .toUpperCase() + ((parts[1] || "")[0] || "").toUpperCase();
+  }
+  function greetingNow() {
+    let hour = 12;
+    try {
+      hour = Number(new Date().toLocaleString("en-GB", { hour: "numeric", hour12: false, timeZone: "Africa/Kampala" }));
+    } catch (e) {
+      hour = new Date().getHours();
+    }
+    if (hour < 12) return "Good morning";
+    if (hour < 17) return "Good afternoon";
+    return "Good evening";
+  }
+  function haptic(ms) {
+    try { if (navigator.vibrate) navigator.vibrate(ms || 12); } catch (e) {}
+  }
+  function reduceMotion() {
+    return window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  }
+  function emptyStateHtml(title, text, actionHtml) {
+    return '<div class="empty-state"><h3>' + escapeHtml(title) + "</h3><p>" + escapeHtml(text) + "</p>" + (actionHtml || "") + "</div>";
+  }
+  function staffByAny(name, username) {
+    return staffByUsername(username) || (state.staff || []).find((s) => aliases(s).indexOf(name) !== -1) || null;
+  }
+  function avatarInner(name, username) {
+    const person = staffByAny(name, username);
+    const path = person && person.avatarPath;
+    const url = path && window._avatarUrls && window._avatarUrls[path];
+    if (url) return '<img alt="" src="' + escapeHtml(url) + '">';
+    return escapeHtml(initials(name) || "?");
+  }
+  async function probeAvatars() {
+    const sb = sbClient();
+    if (!sb) { window._avatarReady = false; return; }
+    const res = await sb.from("staff_profiles").select("avatar_path").limit(1);
+    window._avatarReady = !res.error;
+  }
+  async function hydrateAvatars() {
+    if (!window._avatarReady) return;
+    const sb = sbClient();
+    if (!sb) return;
+    window._avatarUrls = window._avatarUrls || {};
+    const paths = [];
+    (state.staff || []).forEach((s) => { if (s.avatarPath && !window._avatarUrls[s.avatarPath]) paths.push(s.avatarPath); });
+    if (user && user.avatarPath && !window._avatarUrls[user.avatarPath]) paths.push(user.avatarPath);
+    for (const path of paths) {
+      try {
+        const signed = await sb.storage.from("avatars").createSignedUrl(path, 3600);
+        if (signed && signed.data && signed.data.signedUrl) window._avatarUrls[path] = signed.data.signedUrl;
+      } catch (e) {}
+    }
+  }
+  function compressAvatar(file) {
+    return new Promise((resolve, reject) => {
+      if (!file) { reject(new Error("Choose a photo.")); return; }
+      const img = new Image();
+      const url = URL.createObjectURL(file);
+      img.onload = () => {
+        const max = 512;
+        let w = img.width, h = img.height;
+        if (w > max || h > max) {
+          const s = Math.min(max / w, max / h);
+          w = Math.max(1, Math.round(w * s));
+          h = Math.max(1, Math.round(h * s));
+        }
+        const canvas = document.createElement("canvas");
+        canvas.width = w; canvas.height = h;
+        canvas.getContext("2d").drawImage(img, 0, 0, w, h);
+        const tryBlob = (q) => {
+          canvas.toBlob((blob) => {
+            URL.revokeObjectURL(url);
+            if (!blob) { reject(new Error("Could not read that photo.")); return; }
+            if (blob.size > 300 * 1024 && q > 0.5) { tryBlob(q - 0.12); return; }
+            if (blob.size > 300 * 1024) { reject(new Error("Keep the photo under 300 KB.")); return; }
+            resolve(new File([blob], "avatar.jpg", { type: "image/jpeg" }));
+          }, "image/jpeg", q);
+        };
+        tryBlob(0.84);
+      };
+      img.onerror = () => { URL.revokeObjectURL(url); reject(new Error("Could not read that photo.")); };
+      img.src = url;
+    });
   }
   const ICON = {
     home: '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 11.5 12 4l8 7.5"/><path d="M6 10v9a1 1 0 0 0 1 1h4v-6h2v6h4a1 1 0 0 0 1-1v-9"/></svg>',
@@ -1323,8 +1443,7 @@
     });
   }
   function avatarHtml(name, username, size) {
-    const label = initials(name) || "?";
-    return '<span class="dl-av' + (size === "sm" ? " sm" : "") + '" style="background:' + hashColor(username || name) + '">' + escapeHtml(label) + "</span>";
+    return '<span class="dl-av' + (size === "sm" ? " sm" : "") + '" style="background:' + hashColor(username || name) + '">' + avatarInner(name, username) + "</span>";
   }
   function isImageType(type) {
     return String(type || "").indexOf("image/") === 0;
@@ -1506,7 +1625,7 @@
   function logView() {
     const w = deskWeek();
     if (!w) {
-      return '<div class="hero"><span class="motto">DUTY LOG</span><h2>No published week</h2><p>Publish a rota first, then this page can hold the week chat and daily notes.</p></div>';
+      return emptyStateHtml("No published week", "Publish a rota first, then this page can hold the week chat and daily notes.", isEditor(user) ? '<button type="button" class="btn" id="publish-rota">Publish this rota</button>' : "");
     }
     window._deskWeekId = w.id;
     const st = logShiftState(w);
@@ -1657,7 +1776,7 @@
   }
   function tabLink(path, label, icon, fill) {
     const on = route() === path;
-    return '<a href="#' + path + '" class="tab' + (on ? " active" : "") + '">' + (on && fill ? fill : icon || "") + '<span>' + label + "</span></a>";
+    return '<a href="#' + path + '" class="tab' + (on ? " active" : "") + '" aria-current="' + (on ? "page" : "false") + '"><i class="tab-pill" aria-hidden="true"></i>' + (on && fill ? fill : icon || "") + '<span>' + label + "</span></a>";
   }
   function pagePills() {
     const path = route();
@@ -1755,8 +1874,8 @@
     const items = window._broadcasts || [];
     const missing = window._broadcastMissing;
     const list = missing
-      ? '<p class="muted">Staff announcements will appear here after the school server is updated.</p>'
-      : (!items.length ? '<p class="muted">No staff broadcasts yet.</p>' : items.map((b) => {
+      ? emptyStateHtml("Announcements are not ready", "Staff notices will appear here after the school server is updated.")
+      : (!items.length ? emptyStateHtml("No staff broadcasts yet", isEditor(user) ? "Send the first notice from Broadcast below." : "When the duty office sends a notice, it will appear here.") : items.map((b) => {
         const unread = !(window._broadcastReads || {})[b.id];
         return '<article class="announce-item' + (unread ? " unread" : "") + '"><div class="announce-meta">' + escapeHtml(b.category || "General") + " · " + escapeHtml(b.sender_name || "Duty office") + " · " + escapeHtml(fmtClock(b.created_at)) + "</div><h3>" + escapeHtml(b.title) + "</h3><p>" + escapeHtml(b.body) + "</p></article>";
       }).join(""));
@@ -1776,6 +1895,77 @@
       '<button class="btn gold" id="alert-test" type="button">Send me a test</button></div>' +
       '<p class="hint" id="alert-note"></p></div>';
   }
+  function nextLessonSummary() {
+    if (!TT || window._ttMissing) return { title: "Timetable not ready", detail: "Lessons appear after a timetable is published." };
+    const code = myTeacherCode();
+    if (!code) return { title: "Add your teacher code", detail: "Save your code on the Timetable page to see the next lesson." };
+    const now = TT.kampalaNow();
+    const slots = ttSlotsFor("olevel").concat(ttSlotsFor("alevel")).filter((s) => TT.normCode(s.teacher_code) === code || TT.normCode(s.teacher_code_2) === code);
+    const today = slots.filter((s) => s.day === now.day).sort((a, b) => TT.PERIODS.findIndex((p) => p.id === a.period) - TT.PERIODS.findIndex((p) => p.id === b.period));
+    const upcoming = today.find((s) => {
+      const p = TT.PERIODS.find((x) => x.id === s.period);
+      return p && p.endMin > now.minutes;
+    }) || today[0];
+    if (!upcoming) return { title: "No lesson now", detail: "You have no matching lessons on today's published timetable." };
+    const p = TT.PERIODS.find((x) => x.id === upcoming.period);
+    const subj = TT.subjectName(TT.normCode(upcoming.teacher_code) === code ? upcoming.subject : upcoming.subject_2 || upcoming.subject);
+    return { title: subj || upcoming.raw_text || "Lesson", detail: (upcoming.class_code || "") + (p ? " · " + p.label + " · " + p.short : "") };
+  }
+  function profileSheetHtml() {
+    const photoOn = window._avatarReady === true;
+    return '<div class="sheet-scrim" id="profile-scrim"></div><section class="app-sheet" id="profile-sheet" role="dialog" aria-labelledby="profile-title">' +
+      '<div class="grab"></div><button type="button" class="sheet-close" id="profile-close" aria-label="Close profile">×</button>' +
+      '<div class="profile-hero"><span class="profile-avatar-btn" aria-hidden="true">' + avatarInner(user.name, user.username) + "</span>" +
+      '<h2 id="profile-title">' + escapeHtml(user.name) + "</h2><p class=\"muted\">" + escapeHtml(profileRoleLine(user)) + "</p></div>" +
+      (photoOn
+        ? '<div class="profile-actions">' +
+          '<label class="btn">Take photo<input type="file" id="avatar-camera" accept="image/*" capture="user" hidden></label>' +
+          '<label class="btn ghost">Choose photo<input type="file" id="avatar-gallery" accept="image/jpeg,image/png,image/webp,image/*" hidden></label>' +
+          "</div>" +
+          (user.avatarPath ? '<button type="button" class="text-danger" id="avatar-remove">Remove photo</button>' : "") +
+          '<p class="hint" id="avatar-note">Optional. Photos are cropped on this phone and kept private to staff.</p>'
+        : '<p class="hint">Profile photos will appear here after the school server is updated.</p>') +
+      '<button type="button" class="profile-row" id="profile-password">Change password</button>' +
+      '<p class="error" id="avatar-error" role="alert"></p></section>';
+  }
+  function notifySheetHtml() {
+    const items = window._broadcasts || [];
+    const missing = window._broadcastMissing;
+    const list = missing
+      ? emptyStateHtml("Announcements are not ready", "Staff notices will appear here after the school server is updated.")
+      : (!items.length
+        ? emptyStateHtml("No announcements yet", isEditor(user) ? "Send the first staff notice from Broadcast." : "When the duty office sends a notice, it will land here.", isEditor(user) ? '<button type="button" class="btn" id="notes-broadcast">Broadcast</button>' : "")
+        : '<div class="note-list">' + items.map((b) => {
+          const unread = !(window._broadcastReads || {})[b.id];
+          return '<article class="note-item' + (unread ? " unread" : "") + '"><div><b>' + escapeHtml(b.title) + "</b><small>" + escapeHtml((b.category || "General") + " · " + (b.sender_name || "Duty office") + " · " + fmtClock(b.created_at)) + "</small><p>" + escapeHtml(b.body) + "</p></div></article>";
+        }).join("") + "</div>");
+    return '<div class="sheet-scrim" id="notes-scrim"></div><section class="app-sheet" id="notes-sheet" role="dialog" aria-labelledby="notes-title">' +
+      '<div class="grab"></div><button type="button" class="sheet-close" id="notes-close" aria-label="Close notifications">×</button>' +
+      '<h2 id="notes-title">Notifications</h2>' + list +
+      '<div class="btn-row" style="margin-top:12px"><a class="btn ghost" href="#/news">Open announcements</a></div></section>';
+  }
+  function qaItemHtml(it) {
+    return '<button type="button" class="qa-item" id="' + it.id + '"><span class="qa-ico">' + it.icon + '</span><span>' + escapeHtml(it.title) + "<small>" + escapeHtml(it.hint) + "</small></span></button>";
+  }
+  function quickSheetHtml() {
+    const admin = isEditor(user);
+    const adminItems = [
+      { id: "qa-broadcast", title: "Broadcast", hint: "Send a notice to all staff", icon: QA_ICON.megaphone },
+      { id: "qa-timetable", title: "Publish timetable", hint: "Teaching or exam timetable", icon: QA_ICON.grid },
+      { id: "qa-rota", title: "Publish rota", hint: "Save the duty sheet to the school copy", icon: QA_ICON.clipboard },
+      { id: "qa-staff", title: "Add staff", hint: "Create a staff sign-in", icon: QA_ICON.userPlus }
+    ];
+    const everyone = [
+      { id: "qa-note", title: "Add duty note", hint: "Write in this week's duty log", icon: QA_ICON.note },
+      { id: "qa-chat", title: "Message my team", hint: "Open the Duty log chat", icon: QA_ICON.chat },
+      { id: "qa-tt", title: "My timetable", hint: "Lessons, school grid and exams", icon: QA_ICON.clock }
+    ];
+    return '<div class="sheet-scrim" id="quick-scrim"></div><section class="app-sheet" id="quick-sheet" role="dialog" aria-labelledby="quick-title">' +
+      '<div class="grab"></div><button type="button" class="sheet-close" id="quick-close" aria-label="Close quick actions">×</button>' +
+      '<h2 id="quick-title">Quick actions</h2>' +
+      (admin ? '<p class="qa-label">Admin</p><div class="qa-list">' + adminItems.map(qaItemHtml).join("") + "</div>" : "") +
+      '<p class="qa-label">Everyone</p><div class="qa-list">' + everyone.map(qaItemHtml).join("") + "</div></section>";
+  }
   function shell(inner) {
     const t = activeTerm();
     const menuOn = !!window._menuOpen;
@@ -1784,11 +1974,14 @@
     const pills = pagePills();
     const slides = heroSlides();
     const first = user && user.name ? user.name.split(" ")[0] : "Staff";
+    const profileOpen = !!window._profileOpen;
+    const notesOpen = !!window._notesOpen;
+    const quickOpen = !!window._quickOpen;
     return '<div class="app-shell desk-app' + (route() === "/log" ? " app-log" + (logTab() === "notes" ? " log-notes" : " log-chat") : "") + (route() === "/timetable" ? " app-tt" : "") + '">' +
-      '<header class="desk-top"><img class="desk-avatar" src="badge.jpg" alt="">' +
-      '<div class="desk-hello"><strong>Hello, ' + escapeHtml(first) + '</strong><span>' + escapeHtml(roleLabel(user)) + " · " + escapeHtml(TERM_NAMES[t.term] || "") + "</span></div>" +
+      '<header class="desk-top"><button type="button" class="profile-avatar-btn" id="profile-open" aria-label="Open profile">' + avatarInner(user.name, user.username) + "</button>" +
+      '<div class="desk-hello"><strong>' + escapeHtml(greetingNow() + ", " + first) + '</strong><span>' + escapeHtml(roleLabel(user)) + " · " + escapeHtml(TERM_NAMES[t.term] || "") + "</span></div>" +
       '<button type="button" class="desk-icon-btn term-chip-mini" id="term-open" aria-label="Change term">' + escapeHtml(String(t.year).slice(2)) + "</button>" +
-      '<button type="button" class="desk-icon-btn" id="bell-btn" aria-label="Announcements">' + ICON.bell + (unread ? '<span class="bell-badge">' + (unread > 9 ? "9+" : unread) + "</span>" : "") + "</button>" +
+      '<button type="button" class="desk-icon-btn" id="bell-btn" aria-label="Announcements and notifications">' + ICON.bell + (unread ? '<span class="bell-badge">' + (unread > 9 ? "9+" : unread) + "</span>" : "") + "</button>" +
       '<button type="button" class="desk-icon-btn" id="menu-btn" aria-label="Menu">☰</button></header>' +
       '<div class="desk-stage"><div class="desk-hero-motion" id="desk-hero"></div>' +
       '<div class="hero-carousel" id="hero-carousel">' + slides.map((s) => '<article class="hero-slide"><span class="kicker">' + escapeHtml(s.kicker) + "</span><h2>" + escapeHtml(s.title) + "</h2><p>" + escapeHtml(s.text) + "</p></article>").join("") + "</div>" +
@@ -1798,7 +1991,7 @@
       (menuOn ? '<div class="menu-scrim" id="menu-scrim"></div><aside class="side-menu open" id="side-menu">' +
         '<button type="button" class="menu-close" id="menu-close" aria-label="Close menu">&#10005;</button>' +
         '<div class="menu-id"><img src="badge.jpg" alt="School badge" class="menu-badge"><h2>Duty Desk</h2><p>' + SCHOOL.fullName + "</p></div>" +
-        '<div class="menu-who"><span class="menu-avatar">' + initials(user.name) + '</span><div><strong>' + escapeHtml(user.name) + '</strong><span class="menu-role">' + roleLabel(user) + "</span></div></div>" +
+        '<div class="menu-who"><span class="menu-avatar">' + avatarInner(user.name, user.username) + '</span><div><strong>' + escapeHtml(user.name) + '</strong><span class="menu-role">' + roleLabel(user) + "</span></div></div>" +
         '<nav class="menu-links">' +
         '<a href="#/timetable">' + ICON.calendar + '<span>Timetable</span>' + ICON.chev + "</a>" +
         '<a href="#/news">' + ICON.bell + '<span>Announcements</span>' + ICON.chev + "</a>" +
@@ -1814,20 +2007,26 @@
         "</nav>" +
         '<p class="menu-motto">' + escapeHtml(SCHOOL.motto) + "</p>" +
         "</aside>" : "") +
-      '<div class="desk-sheet"><div class="desk-scroll" id="desk-scroll">' +
+      (profileOpen ? profileSheetHtml() : "") +
+      (notesOpen ? notifySheetHtml() : "") +
+      (quickOpen ? quickSheetHtml() : "") +
+      '<div class="desk-sheet"><div class="ptr" id="ptr-hint">Release to refresh</div><div class="desk-scroll" id="desk-scroll">' +
       '<div class="pill-row" id="pill-row">' + pills.map((p, i) => {
         const on = route() === "/log" ? ((logTab() === "notes" ? "sec-notes" : "sec-chat") === p.id) : i === 0;
         return '<button type="button" class="pill' + (p.hint ? " pill-help" : "") + (on ? " active" : "") + '" data-sec="' + p.id + '">' + (p.icon ? '<span class="pill-icon">' + p.icon + "</span>" : "") + '<span class="pill-copy"><span class="pill-label">' + escapeHtml(p.label) + "</span>" + (p.hint ? '<span class="pill-hint">' + escapeHtml(p.hint) + "</span>" : "") + "</span></button>";
       }).join("") + "</div>" +
       '<main class="page">' + (window._cloudMsg ? '<div class="cloud-banner' + (window._cloudKind === "warn" ? " warn" : "") + '" role="status">' + escapeHtml(window._cloudMsg) + (isEditor(user) && window._cloudEmpty ? '<div class="btn-row"><button class="btn" type="button" id="publish-rota">Publish this rota</button></div>' : "") + "</div>" : "") + inner + "</main>" +
       "</div></div>" +
+      '<div class="tabbar-shell">' +
       '<nav class="tabbar">' +
       tabLink("/", "My duty", ICON.home, ICON_FILL.home) +
       tabLink("/rota", "Full rota", ICON.table, ICON_FILL.table) +
-      '<button type="button" class="tab-fab" id="tab-fab" aria-label="' + (isEditor(user) ? "Broadcast" : "Announcements") + '">' + (isEditor(user) ? "+" : "!") + "</button>" +
+      '<span class="tab-fab-slot" aria-hidden="true"></span>' +
       tabLink("/planner", "Planner", ICON.list, ICON_FILL.list) +
       tabLink("/log", "Duty log", ICON.message, ICON_FILL.message) +
-      "</nav></div>";
+      "</nav>" +
+      '<button type="button" class="tab-fab" id="tab-fab" aria-label="Quick actions">+</button>' +
+      "</div></div>";
   }
 
   function homeView() {
@@ -1850,13 +2049,26 @@
       return "<tr" + (live ? ' class="mine"' : "") + "><td class=\"col-week\"><b>W" + d.week + "</b>" + (live ? ' <span class="chip live">Live</span>' : "") + '<div class="week-dates">' + escapeHtml(d.label) + "</div></td><td class=\"col-shift\"><span class=\"chip " + d.shift.toLowerCase() + '">' + d.shift + "</span></td><td>" + escapeHtml(team[0] || "—") + "</td><td>" + chips(team, user.name) + "</td></tr>";
     }).join("") : '<tr><td colspan="4">You are not on the published rota for ' + escapeHtml(activeTerm().label) + ".</td></tr>";
 
+    const unread = Number(window._unreadBroadcasts || 0);
+    const nextLesson = nextLessonSummary();
+    const dutyStatus = now
+      ? ((dutiesFor(user).some((d) => d.id === now.id)) ? "You are on duty this week" : "On campus · week " + now.week)
+      : "No live duty week today";
+    const emptyWeeks = !unique.length
+      ? emptyStateHtml("No duty weeks assigned", "You are not on the published rota for " + activeTerm().label + ". Ask the duty office if that looks wrong.", isEditor(user) ? '<a class="btn" href="#/admin">Assign duty</a>' : "")
+      : '<div class="table-wrap mine-table"><table><thead><tr><th>Week</th><th>Shift</th><th>Duty head</th><th>Team</th></tr></thead><tbody>' + rows + "</tbody></table></div>";
     return '<div id="sec-overview">' + fpCardHtml() +
+      '<div class="dash-grid">' +
+      '<article class="dash-card"><h3>Today\'s duty</h3><div class="stat">' + escapeHtml(dutyStatus) + "</div><p>" + escapeHtml(fmtLong(t) + (now ? " · " + now.label : "")) + "</p></article>" +
+      '<article class="dash-card"><h3>Next lesson</h3><div class="stat">' + escapeHtml(nextLesson.title) + "</div><p>" + escapeHtml(nextLesson.detail) + '</p><div class="btn-row"><a class="dash-pill" href="#/timetable">Open timetable</a></div></article>' +
+      '<article class="dash-card"><h3>Announcements</h3><div class="stat">' + (unread ? unread + " unread" : "All caught up") + "</div><p>" + (unread ? "Open the bell to read staff notices." : "No unread staff notices.") + '</p><div class="btn-row"><button class="dash-pill" type="button" id="dash-notes">Open notices</button></div></article>' +
+      "</div>" +
       '<a class="tt-home" href="#/timetable"><div><b>Timetable</b><span>My lessons, whole school and exams</span></div><i>Open</i></a>' +
       '<div class="grid three"><div class="card"><h3>Today</h3><div class="stat">' + fmtLong(t) + '</div><p class="muted">' + (now ? "On campus week " + now.week + " · " + now.label : "Outside a published duty week.") + "</p></div>" +
       '<div class="card"><h3>Your next duty</h3>' + nextHtml + "</div>" +
       '<div class="card" id="sec-cal"><h3>Phone calendar</h3><p class="muted">Downloads an .ics file. Open it on your phone to add every duty week and planner date to Google Calendar. Each duty week carries three reminders the day before.</p><div class="btn-row"><button class="btn" id="sync-mine">Sync my dates</button><a class="btn ghost" href="#/calendar">Open calendar</a></div></div></div></div>' +
       '<div id="sec-weeks"><div class="section-head"><h3 class="serif" style="margin:0;font-size:28px">Your weeks · ' + escapeHtml(activeTerm().label) + "</h3></div>" +
-      '<div class="table-wrap mine-table"><table><thead><tr><th>Week</th><th>Shift</th><th>Duty head</th><th>Team</th></tr></thead><tbody>' + rows + "</tbody></table></div></div>";
+      emptyWeeks + "</div>";
   }
 
   function rotaView() {
@@ -2057,6 +2269,140 @@
       '<div class="table-wrap" style="margin-top:16px"><table><thead><tr><th>Name</th><th>Username</th><th>Teacher code</th><th>Role</th><th></th></tr></thead><tbody>' + rows + "</tbody></table></div></div>";
   }
 
+  function closeSheets() {
+    window._profileOpen = false;
+    window._notesOpen = false;
+    window._quickOpen = false;
+  }
+  async function saveAvatarFile(file) {
+    const err = document.getElementById("avatar-error");
+    const note = document.getElementById("avatar-note");
+    if (err) err.textContent = "";
+    if (!window._avatarReady) return;
+    const sb = sbClient();
+    if (!sb || !user || !user.authId) return;
+    try {
+      if (note) note.textContent = "Preparing photo…";
+      const ready = await compressAvatar(file);
+      const path = user.authId + "/" + newUuid() + ".jpg";
+      const up = await sb.storage.from("avatars").upload(path, ready, { contentType: "image/jpeg", upsert: false });
+      if (up.error) throw new Error("Could not upload the photo.");
+      const rpc = await sb.rpc("set_own_avatar", { p_path: path });
+      if (rpc.error) throw new Error(missingRpc(rpc.error) ? "Profile photos will save after the school server is updated." : (rpc.error.message || "Could not save the photo."));
+      if (user.avatarPath) {
+        try { await sb.storage.from("avatars").remove([user.avatarPath]); } catch (e) {}
+      }
+      user.avatarPath = path;
+      const me = (state.staff || []).find((s) => s.authId === user.authId || s.username === user.username);
+      if (me) me.avatarPath = path;
+      window._avatarUrls = window._avatarUrls || {};
+      window._avatarUrls[path] = URL.createObjectURL(ready);
+      sessionStorage.setItem(SESSION, JSON.stringify(user));
+      haptic(16);
+      render();
+    } catch (e) {
+      if (err) err.textContent = (e && e.message) || "Could not save that photo.";
+      if (note) note.textContent = "Optional. Photos are cropped on this phone and kept private to staff.";
+    }
+  }
+  async function removeAvatar() {
+    const sb = sbClient();
+    if (!sb || !user) return;
+    const old = user.avatarPath;
+    const rpc = await sb.rpc("set_own_avatar", { p_path: null });
+    if (rpc.error) {
+      const err = document.getElementById("avatar-error");
+      if (err) err.textContent = rpc.error.message || "Could not remove the photo.";
+      return;
+    }
+    if (old) { try { await sb.storage.from("avatars").remove([old]); } catch (e) {} }
+    user.avatarPath = "";
+    const me = (state.staff || []).find((s) => s.authId === user.authId || s.username === user.username);
+    if (me) me.avatarPath = "";
+    sessionStorage.setItem(SESSION, JSON.stringify(user));
+    render();
+  }
+  function bindPremiumChrome() {
+    const profileOpen = document.getElementById("profile-open");
+    if (profileOpen) profileOpen.onclick = () => { haptic(10); window._profileOpen = true; window._notesOpen = false; window._quickOpen = false; render(); };
+    const closeProfile = () => { window._profileOpen = false; render(); };
+    const profileClose = document.getElementById("profile-close");
+    const profileScrim = document.getElementById("profile-scrim");
+    if (profileClose) profileClose.onclick = closeProfile;
+    if (profileScrim) profileScrim.onclick = closeProfile;
+    const cam = document.getElementById("avatar-camera");
+    const gal = document.getElementById("avatar-gallery");
+    if (cam) cam.onchange = () => { if (cam.files && cam.files[0]) saveAvatarFile(cam.files[0]); };
+    if (gal) gal.onchange = () => { if (gal.files && gal.files[0]) saveAvatarFile(gal.files[0]); };
+    const rm = document.getElementById("avatar-remove");
+    if (rm) rm.onclick = () => removeAvatar();
+    const pw = document.getElementById("profile-password");
+    if (pw) pw.onclick = () => { window._profileOpen = false; window._pwView = true; render(); };
+    const notesClose = document.getElementById("notes-close");
+    const notesScrim = document.getElementById("notes-scrim");
+    const closeNotes = () => { window._notesOpen = false; render(); };
+    if (notesClose) notesClose.onclick = closeNotes;
+    if (notesScrim) notesScrim.onclick = closeNotes;
+    const notesBroadcast = document.getElementById("notes-broadcast");
+    if (notesBroadcast) notesBroadcast.onclick = () => { window._notesOpen = false; window._newsFocus = "sec-compose"; go("/news"); };
+    const dashNotes = document.getElementById("dash-notes");
+    if (dashNotes) dashNotes.onclick = () => { window._notesOpen = true; loadBroadcasts().then(function () { render(); }).catch(function () { render(); }); };
+    const quickClose = document.getElementById("quick-close");
+    const quickScrim = document.getElementById("quick-scrim");
+    const closeQuick = () => { window._quickOpen = false; render(); };
+    if (quickClose) quickClose.onclick = closeQuick;
+    if (quickScrim) quickScrim.onclick = closeQuick;
+    const goQuick = (fn) => { window._quickOpen = false; fn(); };
+    const qaBroadcast = document.getElementById("qa-broadcast");
+    if (qaBroadcast) qaBroadcast.onclick = () => goQuick(() => { window._newsFocus = "sec-compose"; go("/news"); });
+    const qaTt = document.getElementById("qa-timetable");
+    if (qaTt) qaTt.onclick = () => goQuick(() => { window._ttTab = "publish"; go("/timetable"); });
+    const qaRota = document.getElementById("qa-rota");
+    if (qaRota) qaRota.onclick = () => goQuick(() => { go("/rota"); setTimeout(() => { const b = document.getElementById("publish-rota"); if (b) b.click(); else persist(); }, 40); });
+    const qaStaff = document.getElementById("qa-staff");
+    if (qaStaff) qaStaff.onclick = () => goQuick(() => go(isSuper(user) ? "/control" : "/admin"));
+    const qaNote = document.getElementById("qa-note");
+    if (qaNote) qaNote.onclick = () => goQuick(() => { window._logTab = "notes"; window._noteFormOpen = true; go("/log"); });
+    const qaChat = document.getElementById("qa-chat");
+    if (qaChat) qaChat.onclick = () => goQuick(() => { window._logTab = "chat"; go("/log"); });
+    const qaMine = document.getElementById("qa-tt");
+    if (qaMine) qaMine.onclick = () => goQuick(() => { window._ttTab = "mine"; go("/timetable"); });
+    const emptyPub = document.getElementById("empty-publish-tt");
+    if (emptyPub) emptyPub.onclick = () => { window._ttTab = "publish"; render(); };
+  }
+  function bindPullRefresh() {
+    const path = route();
+    if (path !== "/" && path !== "/timetable" && path !== "/log") return;
+    const scroller = document.getElementById("desk-scroll");
+    const hint = document.getElementById("ptr-hint");
+    if (!scroller) return;
+    let startY = 0;
+    let pulling = false;
+    scroller.addEventListener("touchstart", (e) => {
+      if (scroller.scrollTop > 0) return;
+      startY = e.touches[0].clientY;
+      pulling = true;
+    }, { passive: true });
+    scroller.addEventListener("touchmove", (e) => {
+      if (!pulling) return;
+      const dy = e.touches[0].clientY - startY;
+      if (hint) hint.classList.toggle("show", dy > 56);
+    }, { passive: true });
+    scroller.addEventListener("touchend", async () => {
+      if (!pulling) return;
+      pulling = false;
+      const show = hint && hint.classList.contains("show");
+      if (hint) hint.classList.remove("show");
+      if (!show) return;
+      haptic(10);
+      window._ttFetch = false;
+      window._newsFetch = false;
+      try {
+        await Promise.all([pullCloud(), pullStaff(), loadBroadcasts(), path === "/timetable" || path === "/" ? loadTimetables() : Promise.resolve()]);
+      } catch (e) {}
+      render();
+    });
+  }
   function bind() {
     const loginForm = document.getElementById("login-form");
     function bindTheme() {
@@ -2454,7 +2800,7 @@
         const hidden = hiddenChatIds();
         const rows = (chats || []).concat(pending).filter((m) => !m.id || !hidden[String(m.id)]);
         if (!rows.length) {
-          chatEl.innerHTML = '<p class="hint">No messages yet</p>';
+          chatEl.innerHTML = emptyStateHtml("No messages yet", "Say hello to the " + (shift === "night" ? "night" : "day") + " team. Messages stay in this week's duty room.");
           return;
         }
         let html = "";
@@ -2556,7 +2902,7 @@
         (notes || []).forEach((n) => { if (days.indexOf(n.note_date) === -1) days.push(n.note_date); });
         days.sort();
         if (!days.length) {
-          notesEl.innerHTML = '<p class="hint">No notes this week yet. Tap Add note to write the first one.</p>';
+          notesEl.innerHTML = emptyStateHtml("No notes this week yet", "Tap Add note to write the first record for this duty team.");
           return;
         }
         notesEl.innerHTML = days.map((iso) => {
@@ -3033,14 +3379,24 @@
     if (user && window._pushSyncedFor !== user.id) { window._pushSyncedFor = user.id; pushSync().catch(function () {}); }
     paintPush();
     bindDeskMotion();
+    bindPullRefresh();
     const bellBtn = document.getElementById("bell-btn");
-    if (bellBtn) bellBtn.onclick = () => { go("/news"); };
+    if (bellBtn) bellBtn.onclick = () => {
+      haptic(10);
+      window._notesOpen = true;
+      window._profileOpen = false;
+      window._quickOpen = false;
+      loadBroadcasts().then(function () { render(); markBroadcastsRead().catch(function () {}); }).catch(function () { render(); });
+    };
     const tabFab = document.getElementById("tab-fab");
     if (tabFab) tabFab.onclick = () => {
-      if (isEditor(user)) window._newsFocus = "sec-compose";
-      if (route() === "/news") render();
-      else go("/news");
+      haptic(12);
+      window._quickOpen = true;
+      window._profileOpen = false;
+      window._notesOpen = false;
+      render();
     };
+    bindPremiumChrome();
     const alertEnable = document.getElementById("alert-enable");
     if (alertEnable) alertEnable.onclick = async () => {
       await togglePush(true);
@@ -3620,15 +3976,26 @@
     if (!table) return [];
     return ((window._tt && window._tt.slots) || []).filter((s) => s.timetable_id === table.id);
   }
+  function subjectTone(subject) {
+    const key = String(TT.subjectName(subject) || subject || "").toLowerCase();
+    const tones = {
+      mathematics: ["#e7f4ec", "#075d35"], english: ["#eef3fb", "#1a4578"], biology: ["#e8f6ea", "#1d6b38"],
+      chemistry: ["#f8efe4", "#8a4b12"], physics: ["#eeeaf8", "#4c3d8f"], geography: ["#eaf6f4", "#0f6b62"],
+      history: ["#f8eee8", "#8a3d1d"], ict: ["#eef1f4", "#334155"], agriculture: ["#f3f6e4", "#4d6b12"],
+      cre: ["#f7f0e4", "#6a4d08"], kiswahili: ["#f8ecec", "#8a2430"], "general paper": ["#eef6f0", "#075d35"]
+    };
+    return tones[key] || ["#eef5f0", "#075d35"];
+  }
   function cellHtml(slot) {
-    if (!slot || (!slot.subject && !slot.subject_2 && !slot.raw_text)) return '<span class="s">–</span>';
-    if (slot.subject_2) {
-      return '<span class="s">' + escapeHtml(slot.subject) + '</span><span class="s">' + escapeHtml(slot.subject_2) + '</span><span class="c">' + escapeHtml([slot.teacher_code, slot.teacher_code_2].filter(Boolean).join(" · ")) + "</span>";
-    }
-    if (slot.period === "night" || slot.period === "winter") {
-      return '<span class="s">' + escapeHtml([slot.subject, slot.teacher_code].filter(Boolean).join(" ")) + "</span>";
-    }
-    return '<span class="s">' + escapeHtml(slot.subject || slot.raw_text) + "</span>" + (slot.teacher_code ? '<span class="c">' + escapeHtml(slot.teacher_code) + "</span>" : "");
+    if (!slot || (!slot.subject && !slot.subject_2 && !slot.raw_text)) return '<span class="dot-empty" aria-hidden="true"></span>';
+    const subj = TT.subjectName(slot.subject || slot.raw_text);
+    const tone = subjectTone(slot.subject || slot.raw_text);
+    const teacher = slot.subject_2
+      ? [slot.teacher_code, slot.teacher_code_2].filter(Boolean).join(" · ")
+      : (slot.teacher_code || "");
+    const label = slot.subject_2 ? (subj + " / " + TT.subjectName(slot.subject_2)) : subj;
+    return '<span class="subj-chip" style="background:' + tone[0] + ";color:" + tone[1] + '"><span class="s">' + escapeHtml(label) + "</span>" +
+      (teacher ? '<span class="c">' + escapeHtml(teacher) + "</span>" : "") + "</span>";
   }
   function ttSegHtml() {
     const tab = ttTab();
@@ -3663,8 +4030,11 @@
       ? '<div class="card2 tt-code"><label>Your teacher code:</label><input id="tt-own-code" maxlength="8" placeholder="47" inputmode="text"><span>·</span><button type="button" id="tt-own-save">Save</button><p class="hint" id="tt-own-note" style="width:100%;margin:0"></p></div>'
       : "";
     const missing = window._ttMissing
-      ? '<div class="card2 miss"><p class="muted">Timetables will appear here after the school server is updated.</p></div>'
+      ? emptyStateHtml("Timetables will appear here", "The school server still needs the timetable update.")
       : "";
+    if (!window._ttMissing && window._ttReady && !(window._tt && (window._tt.olevel || window._tt.alevel))) {
+      return emptyStateHtml("No timetable published yet", "Admins can publish one from the + button.", isEditor(user) ? '<button type="button" class="btn" id="empty-publish-tt">Publish timetable</button>' : "");
+    }
     const days = '<div class="days">' + week.map((d) => '<button type="button" data-day="' + d.n + '" class="' + (d.n === day ? "on" : "") + '">' + d.short + "<small>" + d.dateNum + "</small></button>").join("") + "</div>";
     const sum = '<div class="card2 sum"><div class="n"><b>' + lessons.length + '</b><span>LESSONS</span></div><div class="c"><b>' + escapeHtml(chosen.long + ", " + chosen.dateNum + " " + parseISO(chosen.iso).toLocaleDateString("en-GB", { month: "short" })) + "</b><span>" +
       (first ? ("First lesson " + first.start.replace(/^0/, "") + " · Last ends " + last.end.replace(/^0/, "")) : "No lessons on this day") +
@@ -3710,7 +4080,7 @@
     const slots = ttSlotsFor(kind).filter((s) => s.class_code === stream);
     const now = TT.kampalaNow();
     const tap = window._ttTap;
-    let grid = '<div class="gridwrap"><table class="g"><colgroup><col style="width:36px"><col style="width:51px"><col style="width:51px"><col style="width:12px"><col style="width:51px"><col style="width:12px"><col style="width:51px"><col style="width:51px"><col style="width:12px"><col style="width:51px"><col style="width:51px"></colgroup>';
+    let grid = '<div class="gridwrap"><table class="g"><colgroup><col style="width:44px"><col style="width:78px"><col style="width:78px"><col style="width:12px"><col style="width:78px"><col style="width:12px"><col style="width:78px"><col style="width:78px"><col style="width:12px"><col style="width:78px"><col style="width:78px"></colgroup>';
     grid += '<tr><th class="d">Day</th><th>Period 1<small>8:00–9:20</small></th><th>Period 2<small>9:20–10:40</small></th><th class="sep dvbrk"></th><th>Period 3<small>11:10–1:00</small></th><th class="sep dvlun"></th><th>Period 4<small>2:00–3:20</small></th><th>Period 5<small>3:20–4:40</small></th><th class="sep dvspo"></th><th>Night prep</th><th>Winter prep</th></tr>';
     TT.DAYS.forEach((d) => {
       grid += '<tr class="' + (d.n === now.day ? "today" : "") + '"><td class="d">' + d.short + "</td>";
@@ -3738,7 +4108,10 @@
         (slot && slot.subject_2 ? "<br>" + escapeHtml(TT.subjectName(slot.subject_2) + " · " + teacherShown(slot.teacher_code_2)) : "") +
         "</span></div></div>";
     }
-    const missing = window._ttMissing ? '<div class="card2 miss"><p class="muted">The whole-school timetable will appear after the school server is updated.</p></div>' : "";
+    const missing = window._ttMissing ? emptyStateHtml("Timetable tables are not ready", "The whole-school timetable will appear after the school server is updated.") : "";
+    if (!window._ttMissing && !(window._tt && (window._tt.olevel || window._tt.alevel))) {
+      return emptyStateHtml("No timetable published yet", "Admins can publish one from the + button.", isEditor(user) ? '<button type="button" class="btn" id="empty-publish-tt">Publish timetable</button>' : "");
+    }
     return missing +
       '<div class="pick"><div class="lbl">Class</div><div class="chips">' + TT.FORMS.map((f) => '<button type="button" data-form="' + f + '" class="' + (f === form ? "on" : "") + '">' + f + "</button>").join("") + "</div></div>" +
       '<div class="pick"><div class="lbl">Stream</div><div class="chips st">' + streams.map((s) => '<button type="button" data-stream="' + s + '" class="' + (s === stream ? "on" : "") + '">' + s + "</button>").join("") + "</div></div>" +
@@ -3755,7 +4128,7 @@
     const myId = user && user.authId;
     const missing = window._ttMissing ? '<div class="card2 miss"><p class="muted">The exam timetable will appear after the school server is updated.</p></div>' : "";
     if (!exam) {
-      return missing + '<div class="card2 miss"><p class="muted">No exam timetable has been published for this term yet.</p></div>';
+      return missing + emptyStateHtml("No exam timetable published yet", "Admins can publish exam papers from the + button.", isEditor(user) ? '<button type="button" class="btn" id="empty-publish-tt">Publish timetable</button>' : "");
     }
     const dates = [];
     papers.forEach((p) => { if (dates.indexOf(p.exam_date) === -1) dates.push(p.exam_date); });
@@ -4055,7 +4428,8 @@
       bind();
       return;
     }
-    user = state.staff.find((s) => s.id === user.id) || user;
+    const foundStaff = state.staff.find((s) => s.id === user.id);
+    if (foundStaff) user = Object.assign({}, user, foundStaff, { authId: user.authId || foundStaff.authId, avatarPath: foundStaff.avatarPath || user.avatarPath || "" });
     if (sessionStorage.getItem(MUST_KEY) === "1" || window._pwView) {
       const forced = sessionStorage.getItem(MUST_KEY) === "1";
       root.innerHTML = passwordView(forced);
@@ -4077,9 +4451,32 @@
     else if (path === "/control") inner = isSuper(user) ? controlView() + resetCardHtml() : homeView();
     else if (path === "/news") inner = newsView();
     else if (path === "/timetable") inner = timetableView();
-    root.innerHTML = shell(inner);
-    bind();
-    bindTimetable();
+    if ((path === "/timetable" && !window._ttReady && !window._ttFetch) || (path === "/" && !window._ttReady && window._bootReady !== true)) {
+      root.innerHTML = shell('<div class="skel skel-card"></div><div class="skel skel-card"></div><div class="skel skel-card"></div>');
+      bind();
+    } else {
+      root.innerHTML = shell(inner);
+      bind();
+      bindTimetable();
+    }
+    hydrateAvatars().then(function () {
+      if (!user) return;
+      const btn = document.getElementById("profile-open");
+      if (btn) btn.innerHTML = avatarInner(user.name, user.username);
+      const menuAv = document.querySelector(".menu-avatar");
+      if (menuAv) menuAv.innerHTML = avatarInner(user.name, user.username);
+      const sheetAv = document.querySelector(".profile-hero .profile-avatar-btn");
+      if (sheetAv) sheetAv.innerHTML = avatarInner(user.name, user.username);
+      document.querySelectorAll(".dl-grp").forEach(function (grp) {
+        const av = grp.querySelector(".dl-av");
+        const nameEl = grp.querySelector(".dl-nm");
+        if (!av) return;
+        const mine = grp.classList.contains("me");
+        const name = mine ? user.name : ((nameEl && nameEl.childNodes[0] && nameEl.childNodes[0].textContent) || "");
+        const uname = mine ? user.username : ((staffByAny(name, "") || {}).username || "");
+        av.innerHTML = avatarInner(name, uname);
+      });
+    }).catch(function () {});
     if (path === "/timetable" && !window._ttFetch) {
       window._ttFetch = true;
       loadTimetables().then(function () {
@@ -4168,6 +4565,7 @@
   window.addEventListener("hashchange", function () {
     window._menuOpen = false;
     window._termOpen = false;
+    closeSheets();
     window._deskScrollTop = 0;
     window._newsFetch = false;
     window._ttFetch = false;
@@ -4192,9 +4590,9 @@
   restoreAuth().then(function () {
     render();
     if (!user) return;
-    return Promise.all([pullCloud(), pullStaff()]).catch(function () {
+    return Promise.all([pullCloud(), pullStaff(), probeAvatars(), loadBroadcasts(), loadTimetables()]).catch(function () {
       window._cloudMsg = "Could not download the latest rota. Showing the copy on this phone.";
       window._cloudKind = "warn";
-    }).then(function () { render(); });
+    }).then(function () { window._bootReady = true; return hydrateAvatars(); }).then(function () { render(); });
   });
 })();
