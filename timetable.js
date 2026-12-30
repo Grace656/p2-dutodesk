@@ -1,4 +1,4 @@
-/* Timetable helpers and photo reader for Duty Desk. Loaded before app.js. */
+/* Timetable helpers and photo reader for StaffDesk. Loaded before app.js. */
 (function (root) {
   const DAYS = [
     { n: 1, short: "Mon", long: "Monday" },
@@ -294,9 +294,14 @@
     return pages;
   }
   async function sourceToCanvases(file) {
+    if (!file) throw new Error("Choose a photo or PDF first.");
+    if (file.size > 10 * 1024 * 1024) throw new Error("Keep timetable files to 10 MB or smaller.");
     const type = String(file.type || "").toLowerCase();
     const name = String(file.name || "").toLowerCase();
-    if (type === "application/pdf" || name.endsWith(".pdf")) return pdfToCanvases(file);
+    const pdf = type === "application/pdf" || name.endsWith(".pdf");
+    const image = type.indexOf("image/") === 0 || /\.(jpe?g|png|webp|gif|heic|heif|bmp)$/.test(name);
+    if (!pdf && !image) throw new Error("Use a photo (JPEG, PNG, WebP or HEIC) or a PDF.");
+    if (pdf) return pdfToCanvases(file);
     return [await fileToCanvas(file)];
   }
 

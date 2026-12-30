@@ -1,4 +1,4 @@
-// Duty Desk Edge Function: next-lesson reminders and extra-lesson alerts.
+// StaffDesk Edge Function: next-lesson reminders and extra-lesson alerts.
 // Deploy name: desk-alerts
 // verify_jwt: false  (cron uses CRON_SECRET; extra-lesson calls still send a staff JWT)
 // Secrets: VAPID_SUBJECT, VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY, CRON_SECRET
@@ -204,7 +204,7 @@ async function handleExtraLesson(
     ? await admin.from("push_subscriptions").select("endpoint, p256dh, auth_key, user_id").in("user_id", ids)
     : { data: [] as { endpoint: string; p256dh: string; auth_key: string }[] };
   const payload = JSON.stringify({
-    title: "Duty Desk · Extra lesson",
+    title: "StaffDesk · Extra lesson",
     body: text.slice(0, 160),
     tag: "extra-" + extraId,
     url: "/#/timetable",
@@ -257,7 +257,7 @@ async function handleLessonReminders(req: Request, admin: ReturnType<typeof crea
       await writeNotice(admin, teacher.id, "lesson", title, body, "/#/timetable", `lesson-${slot.id}-${now.iso}`);
       const subs = await admin.from("push_subscriptions").select("endpoint, p256dh, auth_key").eq("user_id", teacher.id);
       const payload = JSON.stringify({
-        title: "Duty Desk · Next lesson",
+        title: "StaffDesk · Next lesson",
         body,
         tag: "lesson-" + slot.id + "-" + now.iso,
         url: "/#/timetable",

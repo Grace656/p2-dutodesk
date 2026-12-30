@@ -1,4 +1,4 @@
-/* Next-lesson reminders and extra-lesson helpers for Duty Desk. Loaded before app.js. */
+/* Next-lesson reminders and extra-lesson helpers for StaffDesk. Loaded before app.js. */
 (function (root) {
   const REMIND_MINUTES = 10;
   const EXTRA_PERIODS = [

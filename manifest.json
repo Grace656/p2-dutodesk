@@ -1,7 +1,7 @@
 {
   "id": "/",
-  "name": "Duty Desk",
-  "short_name": "Duty Desk",
+  "name": "StaffDesk",
+  "short_name": "StaffDesk",
   "description": "Staff duty rota for Plus Two High School, Bushenyi. Combine Effort.",
   "start_url": "/",
   "scope": "/",

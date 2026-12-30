@@ -1,4 +1,4 @@
-const CACHE = "dutodesk-shell-v32";
+const CACHE = "dutodesk-shell-v33";
 const SHELL = [
   "/",
   "/index.html",
@@ -45,8 +45,13 @@ self.addEventListener("fetch", (event) => {
 });
 
 function noticeUrl(data) {
+  const fallback = self.location.origin + "/#/log";
   const raw = (data && data.url) || "/#/log";
-  try { return new URL(raw, self.location.origin).href; } catch (e) { return self.location.origin + "/#/log"; }
+  try {
+    const next = new URL(raw, self.location.origin);
+    if (next.origin !== self.location.origin) return fallback;
+    return next.href;
+  } catch (e) { return fallback; }
 }
 
 // ---- message alerts ----
@@ -55,7 +60,7 @@ self.addEventListener("push", (event) => {
   try { data = event.data ? event.data.json() : {}; } catch (e) {
     try { data = { body: event.data ? event.data.text() : "" }; } catch (e2) { data = {}; }
   }
-  const title = data.title || "Duty Desk";
+  const title = data.title || "StaffDesk";
   const body = data.body || "New message";
   event.waitUntil(
     self.registration.showNotification(title, {

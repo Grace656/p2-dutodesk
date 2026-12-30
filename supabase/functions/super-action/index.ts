@@ -1,5 +1,5 @@
 // Supabase Edge Function (the one called "super-action")
-// It does two jobs for Duty Desk:
+// It does two jobs for StaffDesk:
 //   1. sends a phone alert to the shift team when a Duty log message is posted
 //   2. lets the duty office (admins) reset a staff member's forgotten password
 import { createClient } from "npm:@supabase/supabase-js@2.121.0";
@@ -157,7 +157,7 @@ async function handleNotify(req: Request, admin: ReturnType<typeof createClient>
   );
   const label = msg.shift === "night" ? "Night" : "Day";
   const payload = JSON.stringify({
-    title: "Duty Desk · " + label + " team",
+    title: "StaffDesk · " + label + " team",
     body: SHOW_PREVIEW
       ? msg.author_name + ": " + String(msg.body).slice(0, 120)
       : "New message in the " + label.toLowerCase() + " team chat",

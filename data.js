@@ -4,7 +4,7 @@ window.P2_SEED = (function () {
     campus: "Bushenyi",
     fullName: "Plus Two High School — Bushenyi",
     motto: "COMBINE EFFORT",
-    platform: "DutyDesk",
+    platform: "StaffDesk",
     poBox: "P.O. Box 282, Bushenyi",
     email: "plustwohighsch@gmail.com",
     termLabel: "Term III, 2026",
