@@ -155,3 +155,86 @@ test("notification drawer opens from the bell", async ({ page }) => {
   await expect(page.getByText("Staff meeting Friday")).toBeVisible();
   expect(errors, errors.join("\n")).toEqual([]);
 });
+
+test("next-lesson banner and drawer appear 10 minutes before class", async ({ page }) => {
+  const errors = await openApp(page);
+  await page.clock.install({ time: new Date("2026-12-30T04:50:00.000Z") });
+  await page.goto(BASE + "/#/");
+  await waitDesk(page);
+  await expect(page.locator("#lesson-banner")).toBeVisible();
+  await expect(page.locator("#lesson-banner")).toContainText("Next lesson in 10 min");
+  await expect(page.locator("#lesson-banner")).toContainText("Mathematics");
+  await expect(page.locator("#lesson-banner")).toContainText("3S");
+  await expect(page.locator("#lesson-banner")).toContainText("Period 1");
+  await page.locator("#bell-btn").click();
+  await expect(page.locator("#note-next-lesson")).toBeVisible();
+  await expect(page.locator("#note-next-lesson")).toContainText("Mathematics");
+  await expect(page.locator("#note-next-lesson")).toContainText("3S");
+  expect(errors, errors.join("\n")).toEqual([]);
+});
+
+test("profile can turn next-lesson reminders off", async ({ page }) => {
+  const errors = await openApp(page);
+  await page.clock.install({ time: new Date("2026-12-30T04:50:00.000Z") });
+  await page.goto(BASE + "/#/");
+  await waitDesk(page);
+  await expect(page.locator("#lesson-banner")).toBeVisible();
+  await page.locator("#profile-open").click();
+  await expect(page.locator("#lesson-remind-toggle")).toBeVisible();
+  await expect(page.locator("#lesson-remind-toggle")).toHaveAttribute("aria-pressed", "true");
+  await page.locator("#lesson-remind-toggle").click();
+  await expect(page.locator("#lesson-banner")).toHaveCount(0);
+  expect(errors, errors.join("\n")).toEqual([]);
+});
+
+test("My lessons hints when the teacher code is missing", async ({ page }) => {
+  const errors = await openApp(page, { loggedOut: false, noTeacherCode: true });
+  await page.goto(BASE + "/#/timetable");
+  await waitDesk(page);
+  await expect(page.locator("#tt-code-hint")).toContainText("Link your teacher code");
+  expect(errors, errors.join("\n")).toEqual([]);
+});
+
+test("quick actions and timetable can log an extra lesson", async ({ page }) => {
+  const errors = await openApp(page);
+  await page.goto(BASE + "/#/");
+  await waitDesk(page);
+  await page.locator("#tab-fab").click();
+  await expect(page.locator("#qa-extra")).toBeVisible();
+  await page.locator("#qa-extra").click();
+  await expect(page.locator("#extra-form")).toBeVisible();
+  await page.locator("#extra-class").selectOption("3S");
+  await page.locator("#extra-period").selectOption("Period 5");
+  await expect(page.locator("#extra-time")).toHaveValue("3:20–4:40 PM");
+  await page.locator("#extra-form button[type=submit]").click();
+  await expect(page.locator("#extra-register")).toContainText("3S");
+  await expect(page.locator("#extra-register")).toContainText("Period 5");
+  await expect(page.locator("#extra-register")).toContainText("Katende Kenneth John");
+  await page.locator('[data-extra-filter="mine"]').click();
+  await expect(page.locator("#extra-register")).toContainText("3S");
+  await page.locator('[data-extra-filter="class"]').click();
+  await page.locator('[data-extra-class="3S"]').click();
+  await expect(page.locator("#extra-register")).toContainText("Period 5");
+  await expect(page.locator("#extra-csv")).toBeVisible();
+  expect(errors, errors.join("\n")).toEqual([]);
+});
+
+test("extra-lesson alerts go to duty members and DOS Mukasa once", async ({ page }) => {
+  const errors = await openApp(page);
+  await page.goto(BASE + "/#/timetable");
+  await waitDesk(page);
+  await page.locator('.tt .seg button[data-tt="extra"]').click();
+  await expect(page.locator("#extra-form")).toBeVisible();
+  await page.locator("#extra-class").selectOption("5E1");
+  await page.locator("#extra-period").selectOption("Custom");
+  await page.locator("#extra-time").fill("4:40–5:40 PM");
+  await page.locator("#extra-form button[type=submit]").click();
+  await expect(page.locator("#extra-register")).toContainText("5E1");
+  const alerted = await page.evaluate(() => window.__P2_MOCK.lastExtraAlert);
+  expect(alerted).toBeTruthy();
+  expect(alerted.usernames.filter((u) => u === "mukasa.james")).toHaveLength(1);
+  expect(alerted.usernames).toEqual(expect.arrayContaining(["mukasa.james", "joan.atuhaire", "nareeba.amos"]));
+  expect(new Set(alerted.ids).size).toBe(alerted.ids.length);
+  expect(alerted.usernames).not.toContain("kenneth");
+  expect(errors, errors.join("\n")).toEqual([]);
+});

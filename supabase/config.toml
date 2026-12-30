@@ -3,3 +3,6 @@
 
 [functions.broadcast]
 verify_jwt = true
+
+[functions.desk-alerts]
+verify_jwt = false

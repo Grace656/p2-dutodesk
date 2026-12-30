@@ -9,6 +9,7 @@
   const FP_HIDE_KEY = "p2-dutodesk-fp-hide"; // the home-screen suggestion was dismissed
   const SERVER_FUNCTION = "super-action"; // the Supabase Edge Function: sends message alerts and lets admins reset passwords
   const BROADCAST_FUNCTION = "broadcast"; // staff broadcasts + personal test push (deploy separately)
+  const DESK_ALERTS_FUNCTION = "desk-alerts"; // next-lesson reminders + extra-lesson alerts
   const VAPID_PUBLIC_KEY = "BOaMBSrLUeSi3WvwUZXn3rEPEQWnyB2Xo6ADYMtqbGXmtGHgbauv7TB8bsu81Zqx_j8rMPTAD3UDpS9Hp57_FQI";
   const SESSION = "p2-dutodesk-session";
   const THEME = "p2-dutodesk-theme";
@@ -302,7 +303,9 @@
       title: profile && profile.title ? profile.title : "Staff",
       authId: authUser.id,
       teacherCode: profile && profile.teacher_code ? profile.teacher_code : "",
-      avatarPath: profile && profile.avatar_path ? profile.avatar_path : ""
+      avatarPath: profile && profile.avatar_path ? profile.avatar_path : "",
+      isDos: !!(profile && (profile.is_dos || String(profile.username || "").toLowerCase() === "mukasa.james" || String(profile.title || "").toUpperCase() === "DOS")),
+      lessonReminders: profile && profile.lesson_reminders === false ? false : true
     };
     sessionStorage.setItem(SESSION, JSON.stringify(user));
     if (authUser.user_metadata && authUser.user_metadata.must_change_password === true) sessionStorage.setItem(MUST_KEY, "1");
@@ -312,8 +315,11 @@
     await probeAvatars();
     await loadBroadcasts();
     await loadTimetables();
+    await loadStaffNotices();
+    await loadExtraLessons();
     await hydrateAvatars();
     window._bootReady = true;
+    startLessonWatch();
     go("/");
     render();
   }
@@ -517,7 +523,11 @@
   async function pullStaff() {
     const sb = sbClient();
     if (!sb) return false;
-    let { data, error } = await sb.from("staff_profiles").select("id, username, full_name, role, title, teacher_code, avatar_path").order("full_name");
+    let { data, error } = await sb.from("staff_profiles").select("id, username, full_name, role, title, teacher_code, avatar_path, is_dos, lesson_reminders").order("full_name");
+    if (error && /is_dos|lesson_reminders/i.test(String(error.message || ""))) {
+      const againFlags = await sb.from("staff_profiles").select("id, username, full_name, role, title, teacher_code, avatar_path").order("full_name");
+      data = againFlags.data; error = againFlags.error;
+    }
     if (error && /avatar_path/i.test(String(error.message || ""))) {
       window._avatarReady = false;
       const againA = await sb.from("staff_profiles").select("id, username, full_name, role, title, teacher_code").order("full_name");
@@ -541,8 +551,18 @@
       title: p.title || "Staff",
       authId: p.id,
       teacherCode: p.teacher_code || "",
-      avatarPath: p.avatar_path || ""
+      avatarPath: p.avatar_path || "",
+      isDos: !!(p.is_dos || String(p.username || "").toLowerCase() === "mukasa.james" || String(p.title || "").toUpperCase() === "DOS"),
+      lessonReminders: p.lesson_reminders === false ? false : true
     })));
+    if (user) {
+      const me = state.staff.find((s) => s.authId === user.authId || s.username === user.username);
+      if (me) {
+        user.isDos = me.isDos;
+        user.lessonReminders = me.lessonReminders;
+        user.teacherCode = me.teacherCode || user.teacherCode;
+      }
+    }
     saveState(state);
     return true;
   }
@@ -705,7 +725,9 @@
         title: profile.title || "Staff",
         authId: authUser.id,
         teacherCode: profile.teacher_code || "",
-        avatarPath: profile.avatar_path || ""
+        avatarPath: profile.avatar_path || "",
+        isDos: !!(profile.is_dos || uname === "mukasa.james" || String(profile.title || "").toUpperCase() === "DOS"),
+        lessonReminders: profile.lesson_reminders === false ? false : true
       };
       sessionStorage.setItem(SESSION, JSON.stringify(user));
       if (authUser.user_metadata && authUser.user_metadata.must_change_password === true) sessionStorage.setItem(MUST_KEY, "1");
@@ -742,9 +764,22 @@
   }
   function isAdmin(u) { return isEditor(u); }
   function isSuper(u) { return !!(u && u.role === "superadmin"); }
+  function isDos(u) {
+    if (!u) return false;
+    if (u.isDos || u.is_dos) return true;
+    if (String(u.username || "").toLowerCase() === "mukasa.james") return true;
+    return String(u.title || "").trim().toUpperCase() === "DOS";
+  }
+  function canSeeAllExtra(u) {
+    if (isEditor(u) || isDos(u)) return true;
+    const week = currentWeek();
+    if (!week) return false;
+    return onTeam(week.day, u) || onTeam(week.night, u);
+  }
   function roleLabel(u) {
     if (isSuper(u)) return "Super admin";
     if (isEditor(u)) return "Admin";
+    if (isDos(u)) return "DOS";
     return "Teacher";
   }
   function profileRoleLine(u) {
@@ -768,7 +803,8 @@
     userPlus: '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="8" r="3"/><path d="M3.5 19c0-3 2.5-5 5.5-5s5.5 2 5.5 5"/><path d="M17 8v6M14 11h6"/></svg>',
     note: '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19h4L19 9a2.1 2.1 0 0 0-3-3L6 16z"/><path d="M14.5 7.5l3 3"/></svg>',
     chat: '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 6h14a1 1 0 0 1 1 1v8a1 1 0 0 1-1 1H9l-4 3v-3H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1z"/></svg>',
-    clock: '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8"/><path d="M12 8v4l3 2"/></svg>'
+    clock: '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8"/><path d="M12 8v4l3 2"/></svg>',
+    plusBook: '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 5h10a2 2 0 0 1 2 2v12H7a2 2 0 0 0-2 2V5z"/><path d="M12 9v6M9 12h6"/></svg>'
   };
   function initials(name) {
     const parts = String(name || "").trim().split(/\s+/).filter(Boolean);
@@ -1911,8 +1947,137 @@
     const subj = TT.subjectName(TT.normCode(upcoming.teacher_code) === code ? upcoming.subject : upcoming.subject_2 || upcoming.subject);
     return { title: subj || upcoming.raw_text || "Lesson", detail: (upcoming.class_code || "") + (p ? " · " + p.label + " · " + p.short : "") };
   }
+  function lessonRemindersOn() {
+    return !(user && user.lessonReminders === false);
+  }
+  function comingLesson() {
+    if (!TT || !window.P2_LESSONS || !lessonRemindersOn()) return null;
+    const slots = ttSlotsFor("olevel").concat(ttSlotsFor("alevel"));
+    return window.P2_LESSONS.upcomingLesson(slots, myTeacherCode(), TT.PERIODS, TT.kampalaNow());
+  }
+  function comingLessonBannerHtml() {
+    const hit = comingLesson();
+    if (!hit) return "";
+    const subj = TT.subjectName(hit.subject);
+    return '<div class="lesson-banner" id="lesson-banner" role="status">' +
+      "<b>Next lesson in " + hit.until + " min</b>" +
+      "<span>" + escapeHtml(subj || "Lesson") + " · " + escapeHtml(hit.classCode) + " · " + escapeHtml(hit.label) + " · " + escapeHtml(String(hit.start).replace(/^0/, "")) + "</span>" +
+      '<a href="#/timetable">Open My lessons</a></div>';
+  }
+  async function loadStaffNotices() {
+    const sb = sbClient();
+    window._staffNotices = window._staffNotices || [];
+    window._staffNoticesMissing = false;
+    if (!sb || !user) return;
+    const list = await sb.from("staff_notices").select("id, kind, title, body, url, read_at, created_at").order("created_at", { ascending: false }).limit(40);
+    if (list.error) {
+      window._staffNoticesMissing = missingTable(list.error) || /staff_notices/i.test(String(list.error.message || ""));
+      window._staffNotices = [];
+      return;
+    }
+    window._staffNotices = list.data || [];
+  }
+  function unreadNoticeCount() {
+    const broadcasts = Number(window._unreadBroadcasts || 0);
+    const notices = (window._staffNotices || []).filter((n) => !n.read_at).length;
+    const lesson = comingLesson() ? 1 : 0;
+    return broadcasts + notices + lesson;
+  }
+  async function markStaffNoticesRead() {
+    const sb = sbClient();
+    if (!sb || !user) return;
+    const unread = (window._staffNotices || []).filter((n) => !n.read_at);
+    if (!unread.length) return;
+    await sb.from("staff_notices").update({ read_at: new Date().toISOString() }).eq("user_id", user.authId);
+    unread.forEach((n) => { n.read_at = new Date().toISOString(); });
+  }
+  function extraMissing(error) {
+    const msg = String((error && (error.message || error.code)) || "").toLowerCase();
+    return msg.indexOf("extra_lessons") !== -1 || missingTable(error);
+  }
+  async function loadExtraLessons() {
+    const sb = sbClient();
+    window._extraLessons = window._extraLessons || [];
+    window._extraMissing = false;
+    if (!sb || !user) return;
+    const list = await sb.from("extra_lessons").select("id, teacher_id, teacher_name, lesson_date, class_name, period, time_taught, subject, notes, created_at").order("lesson_date", { ascending: false }).order("created_at", { ascending: false }).limit(200);
+    if (list.error) {
+      window._extraMissing = extraMissing(list.error);
+      window._extraLessons = [];
+      return;
+    }
+    window._extraLessons = list.data || [];
+  }
+  function extraFormHtml() {
+    const LS = window.P2_LESSONS;
+    const today = (TT && TT.kampalaNow().iso) || todayISO();
+    const period = window._extraPeriod || "Period 1";
+    const time = window._extraTime != null ? window._extraTime : (LS ? LS.defaultTimeFor(period) : "");
+    return '<form class="card extra-form" id="extra-form">' +
+      "<h3>Log extra lesson</h3>" +
+      '<p class="hint">Duty members and the DOS are notified. Keep the class, period, time and date.</p>' +
+      '<label class="field"><span>Date</span><input type="date" name="lesson_date" id="extra-date" value="' + escapeHtml(today) + '" required></label>' +
+      '<label class="field"><span>Class and stream</span><select name="class_name" id="extra-class" required>' +
+      (LS ? LS.EXTRA_CLASSES : []).map((c) => '<option value="' + c + '">' + c + "</option>").join("") +
+      "</select></label>" +
+      '<label class="field"><span>Period</span><select name="period" id="extra-period" required>' +
+      (LS ? LS.EXTRA_PERIODS : []).map((p) => '<option value="' + escapeHtml(p.id) + '"' + (p.id === period ? " selected" : "") + ">" + escapeHtml(p.id) + "</option>").join("") +
+      "</select></label>" +
+      '<label class="field"><span>Time taught</span><input name="time_taught" id="extra-time" maxlength="40" required value="' + escapeHtml(time) + '" placeholder="4:40–5:40 PM"></label>' +
+      '<label class="field"><span>Subject (optional)</span><input name="subject" maxlength="40" placeholder="Mathematics"></label>' +
+      '<label class="field"><span>Notes (optional)</span><textarea name="notes" maxlength="400" placeholder="Cover lesson, extra prep, or weekend class."></textarea></label>' +
+      '<button class="btn" type="submit">Save extra lesson</button>' +
+      '<p class="ok" id="extra-ok"></p><p class="error" id="extra-err" role="alert"></p></form>';
+  }
+  function extraRegisterHtml() {
+    const rows = window._extraLessons || [];
+    const filter = window._extraFilter || "all";
+    const classFilter = window._extraClassFilter || "";
+    const mineId = user && user.authId;
+    const shown = rows.filter((r) => {
+      if (filter === "mine" && r.teacher_id !== mineId) return false;
+      if (filter === "class" && classFilter && r.class_name !== classFilter) return false;
+      return true;
+    });
+    const canExport = isEditor(user) || isDos(user);
+    const LS = window.P2_LESSONS;
+    const filters = '<div class="x-filters extra-filters"><div class="x-filterline">' +
+      '<button type="button" data-extra-filter="all" class="' + (filter === "all" ? "on" : "") + '">All</button>' +
+      '<button type="button" data-extra-filter="mine" class="' + (filter === "mine" ? "on" : "") + '">Mine</button>' +
+      '<button type="button" data-extra-filter="class" class="' + (filter === "class" ? "on" : "") + '">Class</button>' +
+      "</div>" +
+      (filter === "class"
+        ? '<div class="x-filterline classes">' + (LS ? LS.EXTRA_CLASSES : []).map((c) => '<button type="button" data-extra-class="' + c + '" class="' + (classFilter === c ? "on" : "") + '">' + c + "</button>").join("") + "</div>"
+        : "") +
+      "</div>";
+    const table = !shown.length
+      ? emptyStateHtml("No extra lessons yet", canSeeAllExtra(user) ? "When a teacher logs an extra lesson, it will appear here." : "Log an extra lesson and it will stay on your register.")
+      : '<div class="table-wrap extra-table"><table><thead><tr><th>Date</th><th>Class</th><th>Period</th><th>Time taught</th><th>Teacher</th></tr></thead><tbody>' +
+        shown.map((r) => "<tr><td>" + escapeHtml(r.lesson_date) + "</td><td>" + escapeHtml(r.class_name) + "</td><td>" + escapeHtml(r.period) + "</td><td>" + escapeHtml(r.time_taught) + "</td><td>" + escapeHtml(r.teacher_name) + (r.subject ? '<div class="muted">' + escapeHtml(r.subject) + "</div>" : "") + "</td></tr>").join("") +
+        "</tbody></table></div>";
+    const tools = canExport
+      ? '<div class="btn-row no-print"><button class="btn gold" type="button" id="extra-csv">Download CSV</button><button class="btn ghost" type="button" id="extra-print">Print summary</button></div>'
+      : "";
+    return '<div class="card extra-register" id="extra-register"><h3>Extra lessons register</h3><p class="muted">Permanent record of extra teaching.</p>' + tools +
+      filters + table + "</div>";
+  }
+  function extraLessonsHtml() {
+    if (window._extraMissing) {
+      return emptyStateHtml("Extra lessons are not ready", "The school server still needs the extra-lesson update.");
+    }
+    return extraFormHtml() + extraRegisterHtml();
+  }
+  function extraCsv() {
+    const rows = window._extraLessons || [];
+    const lines = ["Date,Class,Period,Time taught,Teacher,Subject,Notes"];
+    rows.forEach((r) => {
+      lines.push([r.lesson_date, r.class_name, r.period, r.time_taught, r.teacher_name, r.subject || "", r.notes || ""].map((v) => '"' + String(v).replace(/"/g, '""') + '"').join(","));
+    });
+    return lines.join("\n");
+  }
   function profileSheetHtml() {
     const photoOn = window._avatarReady === true;
+    const remindOn = lessonRemindersOn();
     return '<div class="sheet-scrim" id="profile-scrim"></div><section class="app-sheet" id="profile-sheet" role="dialog" aria-labelledby="profile-title">' +
       '<div class="grab"></div><button type="button" class="sheet-close" id="profile-close" aria-label="Close profile">×</button>' +
       '<div class="profile-hero"><span class="profile-avatar-btn" aria-hidden="true">' + avatarInner(user.name, user.username) + "</span>" +
@@ -1925,12 +2090,23 @@
           (user.avatarPath ? '<button type="button" class="text-danger" id="avatar-remove">Remove photo</button>' : "") +
           '<p class="hint" id="avatar-note">Optional. Photos are cropped on this phone and kept private to staff.</p>'
         : '<p class="hint">Profile photos will appear here after the school server is updated.</p>') +
+      '<button type="button" class="profile-row lesson-toggle" id="lesson-remind-toggle" aria-pressed="' + remindOn + '"><span>Next-lesson reminders</span><span class="switch ' + (remindOn ? "on" : "off") + '"><span class="knob"></span></span></button>' +
+      '<p class="hint">On by default. Duty Desk reminds you 10 minutes before a timetabled lesson.</p>' +
       '<button type="button" class="profile-row" id="profile-password">Change password</button>' +
       '<p class="error" id="avatar-error" role="alert"></p></section>';
   }
   function notifySheetHtml() {
     const items = window._broadcasts || [];
     const missing = window._broadcastMissing;
+    const notices = window._staffNotices || [];
+    const hit = comingLesson();
+    const lessonItem = hit
+      ? '<article class="note-item unread" id="note-next-lesson"><div><b>Next lesson in ' + hit.until + " min</b><small>" + escapeHtml(hit.label + " · " + String(hit.start).replace(/^0/, "")) + "</small><p>" +
+        escapeHtml(TT.subjectName(hit.subject) + " · " + hit.classCode) + "</p></div></article>"
+      : "";
+    const noticeItems = notices.map((n) => {
+      return '<article class="note-item' + (!n.read_at ? " unread" : "") + '"><div><b>' + escapeHtml(n.title) + "</b><small>" + escapeHtml((n.kind === "extra" ? "Extra lesson" : "Lesson") + " · " + fmtClock(n.created_at)) + "</small><p>" + escapeHtml(n.body) + "</p></div></article>";
+    }).join("");
     const list = missing
       ? emptyStateHtml("Announcements are not ready", "Staff notices will appear here after the school server is updated.")
       : (!items.length
@@ -1941,7 +2117,9 @@
         }).join("") + "</div>");
     return '<div class="sheet-scrim" id="notes-scrim"></div><section class="app-sheet" id="notes-sheet" role="dialog" aria-labelledby="notes-title">' +
       '<div class="grab"></div><button type="button" class="sheet-close" id="notes-close" aria-label="Close notifications">×</button>' +
-      '<h2 id="notes-title">Notifications</h2>' + list +
+      '<h2 id="notes-title">Notifications</h2>' +
+      ((lessonItem || noticeItems) ? '<div class="note-list" id="lesson-notes">' + lessonItem + noticeItems + "</div>" : "") +
+      list +
       '<div class="btn-row" style="margin-top:12px"><a class="btn ghost" href="#/news">Open announcements</a></div></section>';
   }
   function qaItemHtml(it) {
@@ -1958,7 +2136,8 @@
     const everyone = [
       { id: "qa-note", title: "Add duty note", hint: "Write in this week's duty log", icon: QA_ICON.note },
       { id: "qa-chat", title: "Message my team", hint: "Open the Duty log chat", icon: QA_ICON.chat },
-      { id: "qa-tt", title: "My timetable", hint: "Lessons, school grid and exams", icon: QA_ICON.clock }
+      { id: "qa-tt", title: "My timetable", hint: "Lessons, school grid and exams", icon: QA_ICON.clock },
+      { id: "qa-extra", title: "Log extra lesson", hint: "Record class, period, time and date", icon: QA_ICON.plusBook }
     ];
     return '<div class="sheet-scrim" id="quick-scrim"></div><section class="app-sheet" id="quick-sheet" role="dialog" aria-labelledby="quick-title">' +
       '<div class="grab"></div><button type="button" class="sheet-close" id="quick-close" aria-label="Close quick actions">×</button>' +
@@ -1970,7 +2149,7 @@
     const t = activeTerm();
     const menuOn = !!window._menuOpen;
     const termOn = !!window._termOpen;
-    const unread = Number(window._unreadBroadcasts || 0);
+    const unread = unreadNoticeCount();
     const pills = pagePills();
     const slides = heroSlides();
     const first = user && user.name ? user.name.split(" ")[0] : "Staff";
@@ -2015,7 +2194,7 @@
         const on = route() === "/log" ? ((logTab() === "notes" ? "sec-notes" : "sec-chat") === p.id) : i === 0;
         return '<button type="button" class="pill' + (p.hint ? " pill-help" : "") + (on ? " active" : "") + '" data-sec="' + p.id + '">' + (p.icon ? '<span class="pill-icon">' + p.icon + "</span>" : "") + '<span class="pill-copy"><span class="pill-label">' + escapeHtml(p.label) + "</span>" + (p.hint ? '<span class="pill-hint">' + escapeHtml(p.hint) + "</span>" : "") + "</span></button>";
       }).join("") + "</div>" +
-      '<main class="page">' + (window._cloudMsg ? '<div class="cloud-banner' + (window._cloudKind === "warn" ? " warn" : "") + '" role="status">' + escapeHtml(window._cloudMsg) + (isEditor(user) && window._cloudEmpty ? '<div class="btn-row"><button class="btn" type="button" id="publish-rota">Publish this rota</button></div>' : "") + "</div>" : "") + inner + "</main>" +
+      '<main class="page">' + comingLessonBannerHtml() + (window._cloudMsg ? '<div class="cloud-banner' + (window._cloudKind === "warn" ? " warn" : "") + '" role="status">' + escapeHtml(window._cloudMsg) + (isEditor(user) && window._cloudEmpty ? '<div class="btn-row"><button class="btn" type="button" id="publish-rota">Publish this rota</button></div>' : "") + "</div>" : "") + inner + "</main>" +
       "</div></div>" +
       '<div class="tabbar-shell">' +
       '<nav class="tabbar">' +
@@ -2273,6 +2452,7 @@
     window._profileOpen = false;
     window._notesOpen = false;
     window._quickOpen = false;
+    window._extraSheet = false;
   }
   async function saveAvatarFile(file) {
     const err = document.getElementById("avatar-error");
@@ -2338,6 +2518,23 @@
     if (rm) rm.onclick = () => removeAvatar();
     const pw = document.getElementById("profile-password");
     if (pw) pw.onclick = () => { window._profileOpen = false; window._pwView = true; render(); };
+    const remind = document.getElementById("lesson-remind-toggle");
+    if (remind) remind.onclick = async () => {
+      const next = !lessonRemindersOn();
+      user.lessonReminders = next;
+      const me = (state.staff || []).find((s) => s.authId === user.authId || s.username === user.username);
+      if (me) me.lessonReminders = next;
+      sessionStorage.setItem(SESSION, JSON.stringify(user));
+      const sb = sbClient();
+      if (sb) {
+        const res = await sb.rpc("set_own_lesson_reminders", { p_on: next });
+        if (res.error) {
+          const upd = await sb.from("staff_profiles").update({ lesson_reminders: next }).eq("id", user.authId);
+          if (upd.error) user.lessonReminders = !next;
+        }
+      }
+      render();
+    };
     const notesClose = document.getElementById("notes-close");
     const notesScrim = document.getElementById("notes-scrim");
     const closeNotes = () => { window._notesOpen = false; render(); };
@@ -2367,6 +2564,8 @@
     if (qaChat) qaChat.onclick = () => goQuick(() => { window._logTab = "chat"; go("/log"); });
     const qaMine = document.getElementById("qa-tt");
     if (qaMine) qaMine.onclick = () => goQuick(() => { window._ttTab = "mine"; go("/timetable"); });
+    const qaExtra = document.getElementById("qa-extra");
+    if (qaExtra) qaExtra.onclick = () => goQuick(() => { window._ttTab = "extra"; window._extraSheet = true; go("/timetable"); });
     const emptyPub = document.getElementById("empty-publish-tt");
     if (emptyPub) emptyPub.onclick = () => { window._ttTab = "publish"; render(); };
   }
@@ -3386,7 +3585,7 @@
       window._notesOpen = true;
       window._profileOpen = false;
       window._quickOpen = false;
-      loadBroadcasts().then(function () { render(); markBroadcastsRead().catch(function () {}); }).catch(function () { render(); });
+      Promise.all([loadBroadcasts(), loadStaffNotices()]).then(function () { render(); markBroadcastsRead().catch(function () {}); markStaffNoticesRead().catch(function () {}); }).catch(function () { render(); });
     };
     const tabFab = document.getElementById("tab-fab");
     if (tabFab) tabFab.onclick = () => {
@@ -4000,10 +4199,11 @@
   function ttSegHtml() {
     const tab = ttTab();
     const four = isEditor(user);
-    return '<div class="seg' + (four ? " four" : "") + '">' +
+    return '<div class="seg five' + (four ? " four" : "") + '">' +
       '<button type="button" data-tt="mine" class="' + (tab === "mine" ? "on" : "") + '">My lessons</button>' +
       '<button type="button" data-tt="school" class="' + (tab === "school" ? "on" : "") + '">Whole school</button>' +
       '<button type="button" data-tt="exams" class="' + (tab === "exams" ? "on" : "") + '">Exams</button>' +
+      '<button type="button" data-tt="extra" class="' + (tab === "extra" ? "on" : "") + '">Extra</button>' +
       (four ? '<button type="button" data-tt="publish" class="' + (tab === "publish" ? "on" : "") + '">Publish</button>' : "") +
       "</div>";
   }
@@ -4068,7 +4268,7 @@
     if (byPeriod.night) tl += lessonRow("night", byPeriod.night);
     if (byPeriod.winter) tl += lessonRow("winter", byPeriod.winter);
     tl += "</div>";
-    if (!code) tl = '<p class="hint" style="margin:0 16px 12px">Save your teacher code to see the lessons that match it.</p>' + tl;
+    if (!code) tl = '<p class="hint tt-code-hint" id="tt-code-hint" style="margin:0 16px 12px">Link your teacher code so Duty Desk can show your lessons and remind you 10 minutes before each one.</p>' + tl;
     return prompt + missing + days + sum + (window._ttMissing ? "" : tl);
   }
   function schoolHtml() {
@@ -4241,18 +4441,111 @@
     });
     return html;
   }
+  function bindExtraLessons() {
+    const form = document.getElementById("extra-form");
+    const period = document.getElementById("extra-period");
+    const time = document.getElementById("extra-time");
+    if (period && time) {
+      period.onchange = () => {
+        window._extraPeriod = period.value;
+        const next = window.P2_LESSONS ? window.P2_LESSONS.defaultTimeFor(period.value) : "";
+        window._extraTime = next;
+        if (next) time.value = next;
+      };
+    }
+    if (form) form.onsubmit = async (e) => {
+      e.preventDefault();
+      const err = document.getElementById("extra-err");
+      const ok = document.getElementById("extra-ok");
+      if (err) err.textContent = "";
+      if (ok) ok.textContent = "";
+      const fd = new FormData(form);
+      const payload = {
+        lesson_date: String(fd.get("lesson_date") || ""),
+        class_name: String(fd.get("class_name") || ""),
+        period: String(fd.get("period") || ""),
+        time_taught: String(fd.get("time_taught") || "").trim(),
+        subject: String(fd.get("subject") || "").trim(),
+        notes: String(fd.get("notes") || "").trim()
+      };
+      if (!payload.lesson_date || !payload.class_name || !payload.period || !payload.time_taught) {
+        if (err) err.textContent = "Fill in the date, class, period and time taught.";
+        return;
+      }
+      const sb = sbClient();
+      if (!sb) { if (err) err.textContent = "The school server could not be reached."; return; }
+      const btn = form.querySelector("button[type=submit]");
+      if (btn) { btn.disabled = true; btn.textContent = "Saving…"; }
+      const ins = await sb.from("extra_lessons").insert(payload).select("id, teacher_id, teacher_name, lesson_date, class_name, period, time_taught, subject, notes, created_at").single();
+      if (ins.error || !ins.data) {
+        if (btn) { btn.disabled = false; btn.textContent = "Save extra lesson"; }
+        if (err) err.textContent = extraMissing(ins.error) ? "Extra lessons will save after the school server is updated." : ((ins.error && ins.error.message) || "Could not save that extra lesson.");
+        return;
+      }
+      window._extraLessons = [ins.data].concat(window._extraLessons || []);
+      try {
+        const alerted = await sb.functions.invoke(DESK_ALERTS_FUNCTION, { body: { action: "extra_lesson", extra_lesson_id: ins.data.id } });
+        window._lastExtraAlert = alerted && alerted.data;
+      } catch (ex) {}
+      if (ok) ok.textContent = "Extra lesson saved. Duty members and the DOS have been notified.";
+      window._extraPeriod = payload.period;
+      window._extraTime = payload.time_taught;
+      await loadStaffNotices();
+      render();
+    };
+    document.querySelectorAll("[data-extra-filter]").forEach((b) => b.onclick = () => {
+      window._extraFilter = b.dataset.extraFilter;
+      if (window._extraFilter !== "class") window._extraClassFilter = "";
+      render();
+    });
+    document.querySelectorAll("[data-extra-class]").forEach((b) => b.onclick = () => {
+      window._extraFilter = "class";
+      window._extraClassFilter = b.dataset.extraClass;
+      render();
+    });
+    const csv = document.getElementById("extra-csv");
+    if (csv) csv.onclick = () => download("extra-lessons.csv", extraCsv(), "text/csv;charset=utf-8");
+    const printBtn = document.getElementById("extra-print");
+    if (printBtn) printBtn.onclick = () => window.print();
+  }
+  function startLessonWatch() {
+    if (window._lessonWatch) return;
+    window._lessonWatch = setInterval(function () {
+      if (!user) return;
+      const hit = comingLesson();
+      const key = hit ? (hit.slot.id || hit.slot.period + hit.classCode) + ":" + hit.until : "";
+      if (key !== window._lessonWatchKey) {
+        window._lessonWatchKey = key;
+        if (hit && window._lessonLocalKey !== key) {
+          window._lessonLocalKey = key;
+          showLocalNotice("Duty Desk · Next lesson", TT.subjectName(hit.subject) + " · " + hit.classCode + " · " + hit.label + " · " + hit.start).catch(function () {});
+        }
+        render();
+      }
+    }, 30000);
+  }
   function timetableView() {
     if (!TT) return '<p class="muted">Timetable helper failed to load.</p>';
     const tab = ttTab();
     let body = myLessonsHtml();
     if (tab === "school") body = schoolHtml();
     else if (tab === "exams") body = examsHtml();
+    else if (tab === "extra") body = extraLessonsHtml();
     else if (tab === "publish") body = publishHtml();
     return '<div class="tt">' + ttSegHtml() + body + "</div>";
   }
   function bindTimetable() {
     if (route() !== "/timetable" || !TT) return;
-    document.querySelectorAll(".tt .seg button").forEach((b) => b.onclick = () => { window._ttTab = b.dataset.tt; window._deskScrollTop = 0; render(); });
+    document.querySelectorAll(".tt .seg button").forEach((b) => b.onclick = () => {
+      window._ttTab = b.dataset.tt;
+      window._deskScrollTop = 0;
+      if (window._ttTab === "extra") {
+        loadExtraLessons().then(function () { render(); }).catch(function () { render(); });
+        return;
+      }
+      render();
+    });
+    bindExtraLessons();
     document.querySelectorAll(".tt .days button").forEach((b) => b.onclick = () => { window._ttDay = Number(b.dataset.day); render(); });
     document.querySelectorAll(".tt .chips button[data-form]").forEach((b) => b.onclick = () => { window._ttForm = b.dataset.form; window._ttStream = (TT.STREAMS[b.dataset.form] || [])[0]; window._ttTap = null; render(); });
     document.querySelectorAll(".tt .chips button[data-stream]").forEach((b) => b.onclick = () => { window._ttStream = b.dataset.stream; window._ttTap = null; render(); });
@@ -4402,7 +4695,7 @@
         await sb.functions.invoke(BROADCAST_FUNCTION, { body: { action: "send", title: title, body: title + " for " + activeTerm().label + ".", category: "General" } });
       } catch (e) {}
       if (ok) ok.textContent = "Published. Staff have been notified.";
-      await loadTimetables();
+      await Promise.all([loadTimetables(), loadExtraLessons()]);
     };
     document.querySelectorAll(".tt-code-inp").forEach((inp) => {
       inp.onchange = async () => {
@@ -4479,7 +4772,7 @@
     }).catch(function () {});
     if (path === "/timetable" && !window._ttFetch) {
       window._ttFetch = true;
-      loadTimetables().then(function () {
+      Promise.all([loadTimetables(), window._ttTab === "extra" ? loadExtraLessons() : Promise.resolve()]).then(function () {
         if (route() !== "/timetable") return;
         const keep = window._deskScrollTop || 0;
         root.innerHTML = shell(timetableView());
@@ -4590,9 +4883,9 @@
   restoreAuth().then(function () {
     render();
     if (!user) return;
-    return Promise.all([pullCloud(), pullStaff(), probeAvatars(), loadBroadcasts(), loadTimetables()]).catch(function () {
+    return Promise.all([pullCloud(), pullStaff(), probeAvatars(), loadBroadcasts(), loadTimetables(), loadStaffNotices(), loadExtraLessons()]).catch(function () {
       window._cloudMsg = "Could not download the latest rota. Showing the copy on this phone.";
       window._cloudKind = "warn";
-    }).then(function () { window._bootReady = true; return hydrateAvatars(); }).then(function () { render(); });
+    }).then(function () { window._bootReady = true; startLessonWatch(); return hydrateAvatars(); }).then(function () { render(); });
   });
 })();

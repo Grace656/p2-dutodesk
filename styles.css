@@ -3015,6 +3015,33 @@ html[data-theme="dark"] .tab-fab { box-shadow: 0 10px 22px rgba(0, 0, 0, 0.35), 
   color: var(--ink);
   font-weight: 700;
 }
+.profile-row.lesson-toggle {
+  justify-content: space-between;
+  padding: 0 14px;
+}
+.lesson-banner {
+  margin: 0 0 12px;
+  padding: 12px 14px;
+  border-radius: 16px;
+  background: #005c2d;
+  color: #f5e600;
+  box-shadow: var(--shadow);
+}
+.lesson-banner b, .lesson-banner span, .lesson-banner a { display: block; }
+.lesson-banner span { margin-top: 4px; color: #fff; font-weight: 600; }
+.lesson-banner a { margin-top: 8px; color: #f5e600; font-weight: 700; }
+.tt .seg.five { flex-wrap: wrap; border-radius: 22px; }
+.tt .seg.five button { font-size: 12px; padding: 9px 4px; min-width: 58px; }
+.extra-form, .extra-register { margin: 0 14px 12px; }
+.extra-register h3 { margin-bottom: 4px; }
+.extra-register .btn-row { margin: 10px 0 4px; }
+.extra-filters { margin: 8px 0 12px; }
+.extra-table { margin-top: 8px; }
+.extra-table table { font-size: 13px; }
+.extra-table th, .extra-table td { padding: 8px 6px; }
+@media print {
+  .extra-form, .tabbar-shell, .desk-top, .desk-stage, .pill-row, .tt .seg { display: none !important; }
+}
 .note-item.unread { background: #fff8cc; }
 .note-empty, .empty-state {
   text-align: center;
