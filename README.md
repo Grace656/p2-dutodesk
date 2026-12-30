@@ -20,7 +20,7 @@ This is a static website (no build step). Sign-in, data, alerts and password res
 - `supabase/migrations`: database checks for field lengths, the staff / push RPCs, the Duty log Seen / attachment migration, the chat edit / delete migration, the team-only Duty log / password rules migration, the timetable / teacher-code migration, the optional staff avatar migration, and the lesson-reminder / extra-lesson migration (apply after review).
 - `tests/`: Playwright checks with a mocked school server. Run `npm test`.
 - `fonts/`: self-hosted Ubuntu, Ubuntu Mono, and Lora files, with their licences.
-- `badge.jpg`, `badge-splash.png`, `campus.jpg`, `leadership.jpg`, `log-bg.jpg`, `favicon.ico`: pictures.
+- `badge.jpg`, `badge-splash.webp`, `icon.png`, `icon-192.png`, `icon-512.webp`, `icon-512-maskable.webp`, `apple-touch-icon.png`, `campus.jpg`, `leadership.jpg`, `log-bg.jpg`, `favicon.ico`: pictures.
 
 ## If the website address ever changes
 - Supabase, Authentication, Passkeys: set the Relying Party ID and origin to the new address (fingerprint sign-in).

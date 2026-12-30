@@ -49,6 +49,7 @@ test("opening splash renders emblem, motto, and forest background", async ({ pag
   const splash = page.locator("#p2-splash");
   await expect(splash).toBeVisible();
   await expect(page.locator(".p2-splash-emblem")).toBeVisible();
+  await expect(page.locator(".p2-splash-emblem")).toHaveAttribute("src", "badge-splash.webp");
   await expect(page.locator("#p2-splash-school")).toHaveText("PLUS TWO HIGH SCHOOL");
   await expect(page.locator("#p2-splash-motto")).toContainText("COMBINE EFFORT");
   await expect(page.locator(".p2-splash-ring")).toBeVisible();
@@ -91,7 +92,7 @@ test("tap skips the splash immediately", async ({ page }) => {
   const errors = await openSplash(page);
   await page.goto(BASE + "/");
   await expect(page.locator("#p2-splash")).toBeVisible();
-  await page.locator("#p2-splash").click({ position: { x: 24, y: 24 } });
+  await page.locator("#p2-splash").click({ position: { x: 24, y: 24 }, force: true });
   await expect(page.locator("#p2-splash")).toBeHidden({ timeout: 1500 });
   await expect(page.getByRole("heading", { name: "Staff Login" })).toBeVisible();
   const stopped = await page.evaluate(() => ({

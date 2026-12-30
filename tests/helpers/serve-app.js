@@ -9,6 +9,7 @@ const MIME = {
   ".jpg": "image/jpeg",
   ".jpeg": "image/jpeg",
   ".png": "image/png",
+  ".webp": "image/webp",
   ".json": "application/json",
   ".woff2": "font/woff2",
   ".ico": "image/x-icon",
