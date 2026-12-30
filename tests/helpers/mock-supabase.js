@@ -30,7 +30,7 @@
     const empty = !!(opts && opts.empty);
     const avatars = !(opts && opts.noAvatars);
     const staff = [
-      { id: AUTH_ID, username: "kenneth", full_name: "Katende Kenneth John", role: "superadmin", title: "Developer · Super Admin", teacher_code: "KK", avatar_path: avatars ? AUTH_ID + "/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa.jpg" : null },
+      { id: AUTH_ID, username: "kenneth", full_name: "Katende Kenneth John", role: "superadmin", title: "Developer · Super Admin", teacher_code: "KK", avatar_path: null },
       { id: OTHER_ID, username: "joan.atuhaire", full_name: "Atuhaire Joan", role: "teacher", title: "Teacher", teacher_code: "AJ", avatar_path: null }
     ];
     if (!avatars) staff.forEach(function (s) { delete s.avatar_path; });

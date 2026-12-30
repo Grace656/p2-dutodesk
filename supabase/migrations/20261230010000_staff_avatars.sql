@@ -72,7 +72,7 @@ begin
   select p.role into v_role
     from public.staff_profiles p
    where p.id = v_uid;
-  if v_role not in ('admin', 'superadmin') then
+  if coalesce(v_role, '') not in ('admin', 'superadmin') then
     raise exception 'Only admins can remove another staff photo.' using errcode = '42501';
   end if;
   if p_staff_id is null then

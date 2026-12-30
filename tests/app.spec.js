@@ -1,11 +1,13 @@
+const path = require("path");
 const { test, expect } = require("@playwright/test");
 const { startAppServer } = require("./helpers/serve-app");
 
 let server;
 const BASE = "http://127.0.0.1:4177";
+const ROOT = path.resolve(__dirname, "..");
 
 test.beforeAll(async () => {
-  server = await startAppServer("/agent/repos/p2-dutodesk", 4177);
+  server = await startAppServer(ROOT, 4177);
 });
 
 test.afterAll(async () => {

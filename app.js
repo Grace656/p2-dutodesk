@@ -747,6 +747,29 @@
     if (isEditor(u)) return "Admin";
     return "Teacher";
   }
+  function profileRoleLine(u) {
+    const seen = {};
+    const parts = [];
+    [roleLabel(u), u && u.title].forEach(function (chunk) {
+      String(chunk || "").split("·").forEach(function (bit) {
+        const text = bit.trim();
+        const key = text.toLowerCase();
+        if (!text || seen[key]) return;
+        seen[key] = true;
+        parts.push(text);
+      });
+    });
+    return parts.join(" · ");
+  }
+  const QA_ICON = {
+    megaphone: '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10v4h3l7 4V6L7 10H4z"/><path d="M18 9.5a4 4 0 0 1 0 5"/></svg>',
+    grid: '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="5" width="16" height="15" rx="2"/><path d="M4 10h16M9 5v15M15 5v15"/></svg>',
+    clipboard: '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="5" width="12" height="15" rx="2"/><path d="M9 5V4h6v1"/><path d="M9 11h6M9 15h4"/></svg>',
+    userPlus: '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="8" r="3"/><path d="M3.5 19c0-3 2.5-5 5.5-5s5.5 2 5.5 5"/><path d="M17 8v6M14 11h6"/></svg>',
+    note: '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19h4L19 9a2.1 2.1 0 0 0-3-3L6 16z"/><path d="M14.5 7.5l3 3"/></svg>',
+    chat: '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 6h14a1 1 0 0 1 1 1v8a1 1 0 0 1-1 1H9l-4 3v-3H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1z"/></svg>',
+    clock: '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8"/><path d="M12 8v4l3 2"/></svg>'
+  };
   function initials(name) {
     const parts = String(name || "").trim().split(/\s+/).filter(Boolean);
     return ((parts[0] || "")[0] || "") .toUpperCase() + ((parts[1] || "")[0] || "").toUpperCase();
@@ -1893,15 +1916,16 @@
     return '<div class="sheet-scrim" id="profile-scrim"></div><section class="app-sheet" id="profile-sheet" role="dialog" aria-labelledby="profile-title">' +
       '<div class="grab"></div><button type="button" class="sheet-close" id="profile-close" aria-label="Close profile">×</button>' +
       '<div class="profile-hero"><span class="profile-avatar-btn" aria-hidden="true">' + avatarInner(user.name, user.username) + "</span>" +
-      '<h2 id="profile-title">' + escapeHtml(user.name) + "</h2><p class=\"muted\">" + escapeHtml(roleLabel(user)) + (user.title ? " · " + escapeHtml(user.title) : "") + "</p></div>" +
+      '<h2 id="profile-title">' + escapeHtml(user.name) + "</h2><p class=\"muted\">" + escapeHtml(profileRoleLine(user)) + "</p></div>" +
       (photoOn
         ? '<div class="profile-actions">' +
           '<label class="btn">Take photo<input type="file" id="avatar-camera" accept="image/*" capture="user" hidden></label>' +
           '<label class="btn ghost">Choose photo<input type="file" id="avatar-gallery" accept="image/jpeg,image/png,image/webp,image/*" hidden></label>' +
-          (user.avatarPath ? '<button type="button" class="btn danger" id="avatar-remove">Remove photo</button>' : "") +
-          "</div><p class=\"hint\" id=\"avatar-note\">Optional. Photos are cropped on this phone and kept private to staff.</p>"
+          "</div>" +
+          (user.avatarPath ? '<button type="button" class="text-danger" id="avatar-remove">Remove photo</button>' : "") +
+          '<p class="hint" id="avatar-note">Optional. Photos are cropped on this phone and kept private to staff.</p>'
         : '<p class="hint">Profile photos will appear here after the school server is updated.</p>') +
-      '<div class="btn-row" style="margin-top:12px"><button type="button" class="btn ghost" id="profile-password">Change password</button></div>' +
+      '<button type="button" class="profile-row" id="profile-password">Change password</button>' +
       '<p class="error" id="avatar-error" role="alert"></p></section>';
   }
   function notifySheetHtml() {
@@ -1920,23 +1944,27 @@
       '<h2 id="notes-title">Notifications</h2>' + list +
       '<div class="btn-row" style="margin-top:12px"><a class="btn ghost" href="#/news">Open announcements</a></div></section>';
   }
+  function qaItemHtml(it) {
+    return '<button type="button" class="qa-item" id="' + it.id + '"><span class="qa-ico">' + it.icon + '</span><span>' + escapeHtml(it.title) + "<small>" + escapeHtml(it.hint) + "</small></span></button>";
+  }
   function quickSheetHtml() {
     const admin = isEditor(user);
-    const items = [];
-    if (admin) {
-      items.push({ id: "qa-broadcast", title: "Broadcast", hint: "Send a notice to all staff" });
-      items.push({ id: "qa-timetable", title: "Publish timetable", hint: "Teaching or exam timetable" });
-      items.push({ id: "qa-rota", title: "Publish rota", hint: "Save the duty sheet to the school copy" });
-      items.push({ id: "qa-staff", title: "Add staff", hint: "Create a staff sign-in" });
-    }
-    items.push({ id: "qa-note", title: "Add duty note", hint: "Write in this week's duty log" });
-    items.push({ id: "qa-chat", title: "Message my team", hint: "Open the Duty log chat" });
-    items.push({ id: "qa-tt", title: "My timetable", hint: "Lessons, school grid and exams" });
+    const adminItems = [
+      { id: "qa-broadcast", title: "Broadcast", hint: "Send a notice to all staff", icon: QA_ICON.megaphone },
+      { id: "qa-timetable", title: "Publish timetable", hint: "Teaching or exam timetable", icon: QA_ICON.grid },
+      { id: "qa-rota", title: "Publish rota", hint: "Save the duty sheet to the school copy", icon: QA_ICON.clipboard },
+      { id: "qa-staff", title: "Add staff", hint: "Create a staff sign-in", icon: QA_ICON.userPlus }
+    ];
+    const everyone = [
+      { id: "qa-note", title: "Add duty note", hint: "Write in this week's duty log", icon: QA_ICON.note },
+      { id: "qa-chat", title: "Message my team", hint: "Open the Duty log chat", icon: QA_ICON.chat },
+      { id: "qa-tt", title: "My timetable", hint: "Lessons, school grid and exams", icon: QA_ICON.clock }
+    ];
     return '<div class="sheet-scrim" id="quick-scrim"></div><section class="app-sheet" id="quick-sheet" role="dialog" aria-labelledby="quick-title">' +
       '<div class="grab"></div><button type="button" class="sheet-close" id="quick-close" aria-label="Close quick actions">×</button>' +
-      '<h2 id="quick-title">Quick actions</h2><div class="qa-list">' +
-      items.map((it) => '<button type="button" class="qa-item" id="' + it.id + '"><span class="qa-ico">+</span><span>' + escapeHtml(it.title) + "<small>" + escapeHtml(it.hint) + "</small></span></button>").join("") +
-      "</div></section>";
+      '<h2 id="quick-title">Quick actions</h2>' +
+      (admin ? '<p class="qa-label">Admin</p><div class="qa-list">' + adminItems.map(qaItemHtml).join("") + "</div>" : "") +
+      '<p class="qa-label">Everyone</p><div class="qa-list">' + everyone.map(qaItemHtml).join("") + "</div></section>";
   }
   function shell(inner) {
     const t = activeTerm();
@@ -1989,13 +2017,16 @@
       }).join("") + "</div>" +
       '<main class="page">' + (window._cloudMsg ? '<div class="cloud-banner' + (window._cloudKind === "warn" ? " warn" : "") + '" role="status">' + escapeHtml(window._cloudMsg) + (isEditor(user) && window._cloudEmpty ? '<div class="btn-row"><button class="btn" type="button" id="publish-rota">Publish this rota</button></div>' : "") + "</div>" : "") + inner + "</main>" +
       "</div></div>" +
+      '<div class="tabbar-shell">' +
       '<nav class="tabbar">' +
       tabLink("/", "My duty", ICON.home, ICON_FILL.home) +
       tabLink("/rota", "Full rota", ICON.table, ICON_FILL.table) +
-      '<button type="button" class="tab-fab" id="tab-fab" aria-label="Quick actions">+</button>' +
+      '<span class="tab-fab-slot" aria-hidden="true"></span>' +
       tabLink("/planner", "Planner", ICON.list, ICON_FILL.list) +
       tabLink("/log", "Duty log", ICON.message, ICON_FILL.message) +
-      "</nav></div>";
+      "</nav>" +
+      '<button type="button" class="tab-fab" id="tab-fab" aria-label="Quick actions">+</button>' +
+      "</div></div>";
   }
 
   function homeView() {
@@ -2029,8 +2060,8 @@
     return '<div id="sec-overview">' + fpCardHtml() +
       '<div class="dash-grid">' +
       '<article class="dash-card"><h3>Today\'s duty</h3><div class="stat">' + escapeHtml(dutyStatus) + "</div><p>" + escapeHtml(fmtLong(t) + (now ? " · " + now.label : "")) + "</p></article>" +
-      '<article class="dash-card"><h3>Next lesson</h3><div class="stat">' + escapeHtml(nextLesson.title) + "</div><p>" + escapeHtml(nextLesson.detail) + '</p><div class="btn-row"><a class="btn small" href="#/timetable">Open timetable</a></div></article>' +
-      '<article class="dash-card"><h3>Announcements</h3><div class="stat">' + (unread ? unread + " unread" : "All caught up") + "</div><p>" + (unread ? "Open the bell to read staff notices." : "No unread staff notices.") + '</p><div class="btn-row"><button class="btn small" type="button" id="dash-notes">Open notices</button></div></article>' +
+      '<article class="dash-card"><h3>Next lesson</h3><div class="stat">' + escapeHtml(nextLesson.title) + "</div><p>" + escapeHtml(nextLesson.detail) + '</p><div class="btn-row"><a class="dash-pill" href="#/timetable">Open timetable</a></div></article>' +
+      '<article class="dash-card"><h3>Announcements</h3><div class="stat">' + (unread ? unread + " unread" : "All caught up") + "</div><p>" + (unread ? "Open the bell to read staff notices." : "No unread staff notices.") + '</p><div class="btn-row"><button class="dash-pill" type="button" id="dash-notes">Open notices</button></div></article>' +
       "</div>" +
       '<a class="tt-home" href="#/timetable"><div><b>Timetable</b><span>My lessons, whole school and exams</span></div><i>Open</i></a>' +
       '<div class="grid three"><div class="card"><h3>Today</h3><div class="stat">' + fmtLong(t) + '</div><p class="muted">' + (now ? "On campus week " + now.week + " · " + now.label : "Outside a published duty week.") + "</p></div>" +
@@ -4085,7 +4116,6 @@
       '<div class="pick"><div class="lbl">Class</div><div class="chips">' + TT.FORMS.map((f) => '<button type="button" data-form="' + f + '" class="' + (f === form ? "on" : "") + '">' + f + "</button>").join("") + "</div></div>" +
       '<div class="pick"><div class="lbl">Stream</div><div class="chips st">' + streams.map((s) => '<button type="button" data-stream="' + s + '" class="' + (s === stream ? "on" : "") + '">' + s + "</button>").join("") + "</div></div>" +
       '<div class="gh"><b>' + escapeHtml(stream) + ' · Week view</b><span>Swipe for more ›</span></div>' +
-      '<div class="tt-scroll-hint" aria-hidden="true">Swipe sideways for more periods</div>' +
       grid +
       '<div class="legend"><span><i style="background:#f5e600"></i>Break</span><span><i style="background:#bfe0c6"></i>Lunch</span><span><i style="background:#c3d7f0"></i>Sports</span><span><i style="background:#005c2d"></i>Tapped</span></div>' +
       detail;
