@@ -16,7 +16,8 @@ This is a static website (no build step). Sign-in, data, alerts and password res
 - `supabase/functions/broadcast/index.ts`: admin broadcasts and “Send me a test”. Deploy as `broadcast` with `verify_jwt = true`. Copy the same VAPID secrets used by `super-action`.
 - `supabase-config.js`: the Supabase project address and public key. The public key is meant to be in the website. Never put the `service_role` key anywhere in this folder.
 - `supabase/functions/super-action`: the Edge Function for password resets and message alerts. Secrets stay in the Supabase dashboard, not in this folder.
-- `supabase/migrations`: database checks for field lengths, the staff / push RPCs, the Duty log Seen / attachment migration, the chat edit / delete migration, the team-only Duty log / password rules migration, and the timetable / teacher-code migration (apply after review).
+- `supabase/migrations`: database checks for field lengths, the staff / push RPCs, the Duty log Seen / attachment migration, the chat edit / delete migration, the team-only Duty log / password rules migration, the timetable / teacher-code migration, and the optional staff avatar migration (apply after review).
+- `tests/`: Playwright checks with a mocked school server. Run `npm test`.
 - `fonts/`: self-hosted Ubuntu, Ubuntu Mono, and Lora files, with their licences.
 - `badge.jpg`, `campus.jpg`, `leadership.jpg`, `log-bg.jpg`, `favicon.ico`: pictures.
 
