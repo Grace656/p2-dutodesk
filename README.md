@@ -9,7 +9,7 @@ This is a static website (no build step). Sign-in, data, alerts and password res
 2. In Vercel: Add New Project, import the repository, Framework Preset "Other", then Deploy.
 
 ## Files
-- `index.html`, `app.js`, `timetable.js`, `styles.css`, `data.js`, `theme.js`, `boot.js`: the app.
+- `index.html`, `app.js`, `splash.js`, `timetable.js`, `styles.css`, `data.js`, `theme.js`, `boot.js`: the app.
 - `sw.js`, `manifest.json`: installing on the phone, offline shell and message alerts.
 - `vercel.json`: security headers, including the Content-Security-Policy.
 - `supabase/migrations/20261229210000_staff_broadcasts.sql`: staff broadcasts, read tracking, and a test-alert log. Apply after review.
@@ -19,7 +19,7 @@ This is a static website (no build step). Sign-in, data, alerts and password res
 - `supabase/migrations`: database checks for field lengths, the staff / push RPCs, the Duty log Seen / attachment migration, the chat edit / delete migration, the team-only Duty log / password rules migration, the timetable / teacher-code migration, and the optional staff avatar migration (apply after review).
 - `tests/`: Playwright checks with a mocked school server. Run `npm test`.
 - `fonts/`: self-hosted Ubuntu, Ubuntu Mono, and Lora files, with their licences.
-- `badge.jpg`, `campus.jpg`, `leadership.jpg`, `log-bg.jpg`, `favicon.ico`: pictures.
+- `badge.jpg`, `badge-splash.png`, `campus.jpg`, `leadership.jpg`, `log-bg.jpg`, `favicon.ico`: pictures.
 
 ## If the website address ever changes
 - Supabase, Authentication, Passkeys: set the Relying Party ID and origin to the new address (fingerprint sign-in).
