@@ -1,4 +1,4 @@
-// Duty Desk Edge Function: staff broadcasts + a personal test push.
+// StaffDesk Edge Function: staff broadcasts + a personal test push.
 // Deploy name: broadcast
 // verify_jwt: true
 // Secrets required (same as super-action): VAPID_SUBJECT, VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY
@@ -96,7 +96,7 @@ async function handleTest(req: Request, admin: ReturnType<typeof createClient>, 
   }
 
   const payload = JSON.stringify({
-    title: "Duty Desk · Test alert",
+    title: "StaffDesk · Test alert",
     body: "Phone alerts are working on this device.",
     tag: "duty-desk-test",
     url: "/#/news",
@@ -167,7 +167,7 @@ async function handleBroadcast(
   let fanout = { sent: 0, removed: 0 };
   if (subs.data && subs.data.length) {
     const payload = JSON.stringify({
-      title: "Duty Desk · " + (row.category || "General"),
+      title: "StaffDesk · " + (row.category || "General"),
       body: String(row.title).slice(0, 80),
       tag: "broadcast-" + row.id,
       url: "/#/news",

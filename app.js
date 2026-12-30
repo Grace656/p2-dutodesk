@@ -189,8 +189,8 @@
   const ALERT_STATUS = {
     on: "Phone alerts are on for this device.",
     off: "Phone alerts are off. Tap Enable alerts so this phone can ring for duty chat and staff broadcasts.",
-    denied: "Alerts are blocked in this phone’s settings. Allow notifications for Duty Desk, then come back.",
-    install: "On iPhone, add Duty Desk to the Home Screen first. Phone alerts need iOS 16.4 or later, and the installed app.",
+    denied: "Alerts are blocked in this phone’s settings. Allow notifications for StaffDesk, then come back.",
+    install: "On iPhone, add StaffDesk to the Home Screen first. Phone alerts need iOS 16.4 or later, and the installed app.",
     unsupported: "This browser cannot receive phone alerts. Try Chrome on Android, or the installed iPhone app.",
     error: "Could not turn alerts on. Check the data connection and try again."
   };
@@ -202,7 +202,7 @@
     if (status) status.textContent = ALERT_STATUS[st] || ALERT_STATUS.off;
     if (help) {
       help.textContent = st === "install"
-        ? "Safari → Share → Add to Home Screen, then open Duty Desk from that icon."
+        ? "Safari → Share → Add to Home Screen, then open StaffDesk from that icon."
         : "A test uses the school server after it is deployed. If the server is not ready yet, this phone still shows a local check notification.";
     }
     if (enable) {
@@ -278,7 +278,7 @@
       } catch (e) {}
     }
     try {
-      const shown = await showLocalNotice("Duty Desk · Test alert", "This phone can show Duty Desk notifications. The school test server is not deployed yet.");
+      const shown = await showLocalNotice("StaffDesk · Test alert", "This phone can show StaffDesk notifications. The school test server is not deployed yet.");
       if (note) note.textContent = shown
         ? "The school test server is not deployed yet. A local check notification was shown on this phone instead."
         : "Could not show a test notification on this phone.";
@@ -437,10 +437,10 @@
     const svg = (size, body) => '<svg viewBox="0 0 24 24" width="' + size + '" height="' + size + '" aria-hidden="true" focusable="false" fill="currentColor">' + body + "</svg>";
     const lock = (size) => svg(size, '<path d="M7 10V7.5a5 5 0 0 1 10 0V10h.5A2.5 2.5 0 0 1 20 12.5v7a2.5 2.5 0 0 1-2.5 2.5h-11A2.5 2.5 0 0 1 4 19.5v-7A2.5 2.5 0 0 1 6.5 10zm2.2 0h5.6V7.5a2.8 2.8 0 0 0-5.6 0z"/><circle cx="12" cy="16" r="1.6" fill="#fff" fill-opacity=".9"/>');
     return '<div class="lg-shell"><div class="lg-wrap">' +
-      '<header class="lg-hero pw-hero"><img class="lg-badge" src="badge.jpg" alt="Plus Two High School badge"><div class="lg-hero-text"><h1>Duty Desk</h1><p class="lg-motto">Combine Efforts</p></div></header>' +
+      '<header class="lg-hero pw-hero"><img class="lg-badge" src="badge.jpg" alt="Plus Two High School badge"><div class="lg-hero-text"><h1>StaffDesk</h1><p class="lg-motto">Combine Efforts</p></div></header>' +
       '<div class="lg-frame"><span class="lg-glow" aria-hidden="true"><i></i></span><form class="lg-card" id="fp-form" novalidate>' +
         '<h2 class="lg-title">' + ICON.finger.replace('width="20" height="20"', 'width="34" height="34"') + "<span>Fingerprint</span></h2>" +
-        '<p class="lg-intro">Next time, open Duty Desk and use your fingerprint instead of typing. Your fingerprint never leaves your phone.</p>' +
+        '<p class="lg-intro">Next time, open StaffDesk and use your fingerprint instead of typing. Your fingerprint never leaves your phone.</p>' +
         '<div class="lg-field"><label class="lg-label" for="fp-pass">' + lock(22) + "<span>Your password</span></label>" +
         '<div class="lg-input">' + lock(22) + '<input type="text" id="fp-pass" class="mask" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false"></div></div>' +
         '<p class="pw-note">We ask for it once to confirm it is you. Anyone whose fingerprint is saved on this phone will be able to sign in as you, so keep only your own on it.</p>' +
@@ -461,7 +461,7 @@
       localStorage.setItem(FP_KEY, "on");
       if (passkeyId) localStorage.setItem(FP_ID_KEY, passkeyId);
       window._fpAuto = true;
-      form.innerHTML = '<h2 class="lg-title"><span>Fingerprint is on</span></h2><p class="lg-intro lg-ok">Next time, open Duty Desk and tap <b>Sign in with fingerprint</b>. If your phone asks for your screen lock instead, that works the same way.</p><button class="lg-submit" type="button" id="fp-done"><span class="lg-submit-label">Done</span></button>';
+      form.innerHTML = '<h2 class="lg-title"><span>Fingerprint is on</span></h2><p class="lg-intro lg-ok">Next time, open StaffDesk and tap <b>Sign in with fingerprint</b>. If your phone asks for your screen lock instead, that works the same way.</p><button class="lg-submit" type="button" id="fp-done"><span class="lg-submit-label">Done</span></button>';
       document.getElementById("fp-done").onclick = () => { window._fpView = false; go("/"); render(); };
     }
     form.onsubmit = async (e) => {
@@ -837,7 +837,8 @@
     const person = staffByAny(name, username);
     const path = person && person.avatarPath;
     const url = path && window._avatarUrls && window._avatarUrls[path];
-    if (url) return '<img alt="" src="' + escapeHtml(url) + '">';
+    const safe = safeMediaUrl(url);
+    if (safe) return '<img alt="" src="' + escapeHtml(safe) + '">';
     return escapeHtml(initials(name) || "?");
   }
   async function probeAvatars() {
@@ -1209,13 +1210,37 @@
   function escapeHtml(s) {
     return String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   }
+  function safeMediaUrl(url) {
+    const s = String(url || "");
+    if (s.indexOf("blob:") === 0) return s;
+    try {
+      const parsed = new URL(s, location.origin);
+      if (parsed.protocol === "https:" || parsed.protocol === "http:") return parsed.href;
+    } catch (e) {}
+    return "";
+  }
+  function safeChatHref(raw) {
+    const decoded = String(raw || "")
+      .replace(/&amp;/g, "&")
+      .replace(/&quot;/g, '"')
+      .replace(/&#39;/g, "'")
+      .replace(/&lt;/g, "<")
+      .replace(/&gt;/g, ">");
+    try {
+      const parsed = new URL(decoded);
+      if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return "";
+      return escapeHtml(parsed.href);
+    } catch (e) {
+      return "";
+    }
+  }
   const COMMON_PASSWORDS = {
     password: 1, password1: 1, password12: 1, password123: 1, password1234: 1,
     "12345678": 1, "123456789": 1, "1234567890": 1, "12345678910": 1,
     plustwo: 1, plustwo1: 1, plustwo12: 1, plustwo123: 1, p2desk: 1, p2desk123: 1,
     school: 1, school123: 1, teacher: 1, teacher1: 1, teacher12: 1, teacher123: 1,
     bushenyi: 1, bushenyi1: 1, bushenyi12: 1, qwerty: 1, qwerty123: 1, qwertyuiop: 1,
-    letmein: 1, welcome: 1, welcome1: 1, admin123: 1, dutodesk: 1, dutydesk: 1,
+    letmein: 1, welcome: 1, welcome1: 1, admin123: 1, dutodesk: 1, dutydesk: 1, staffdesk: 1, staffdesk1: 1,
     iloveyou: 1, abc12345: 1, "11111111": 1, "00000000": 1
   };
   function passwordStrengthError(password, username) {
@@ -1359,7 +1384,7 @@
         alarms: [{ trigger: "-PT16H", desc: p.title }]
       }));
     });
-    return ["BEGIN:VCALENDAR","VERSION:2.0","PRODID:-//Plus Two High School//DutyDesk//EN","CALSCALE:GREGORIAN","METHOD:PUBLISH","X-WR-CALNAME:P2 DutyDesk · " + person.name,"X-WR-TIMEZONE:Africa/Kampala", events.join("\r\n"), "END:VCALENDAR"].join("\r\n");
+    return ["BEGIN:VCALENDAR","VERSION:2.0","PRODID:-//Plus Two High School//StaffDesk//EN","CALSCALE:GREGORIAN","METHOD:PUBLISH","X-WR-CALNAME:StaffDesk · " + person.name,"X-WR-TIMEZONE:Africa/Kampala", events.join("\r\n"), "END:VCALENDAR"].join("\r\n");
   }
   function googleUrl(title, start, end, details) {
     const dates = start.replace(/-/g, "") + "/" + addDays(end || start, 1).replace(/-/g, "");
@@ -1439,7 +1464,9 @@
   function formatChatHtml(text) {
     const escaped = escapeHtml(text);
     return escaped.replace(/\n/g, "<br>").replace(/(https?:\/\/[^\s<]+)/g, function (url) {
-      return '<a href="' + url + '" target="_blank" rel="noopener noreferrer">' + url + "</a>";
+      const href = safeChatHref(url);
+      if (!href) return url;
+      return '<a href="' + href + '" target="_blank" rel="noopener noreferrer">' + url + "</a>";
     });
   }
   function parseNoteBody(body) {
@@ -1702,7 +1729,7 @@
       (window._reportOpen ? sundayReportHtml(w, st.shift, window._deskNotes || []) : "") +
       (!noteFormOpen ? '<button type="button" class="dl-fab" id="add-note-fab"><span>+</span>Add note</button>' : "");
     return '<div class="log-page' + (tab === "chat" ? " is-chat" : " is-notes") + '" id="' + (tab === "notes" ? "sec-notes" : "sec-chat") + '">' +
-      (st.canChat && tab === "chat" ? '<div class="push-card" id="push-card" hidden><div><strong>Get alerts for new messages</strong><span>Your phone tells you when your team chat has a new message, even when Duty Desk is closed.</span></div><button class="btn small" id="push-on" type="button">Turn on</button></div>' : "") +
+      (st.canChat && tab === "chat" ? '<div class="push-card" id="push-card" hidden><div><strong>Get alerts for new messages</strong><span>Your phone tells you when your team chat has a new message, even when StaffDesk is closed.</span></div><button class="btn small" id="push-on" type="button">Turn on</button></div>' : "") +
       (locked || (tab === "chat" ? chatPane : notesPane)) +
       '<div class="dl-lightbox" id="attach-view" hidden><button type="button" class="dl-lightbox-x" id="attach-close" aria-label="Close">×</button><img alt="" id="attach-full"></div>' +
       '<div class="dl-seen-pop" id="seen-pop" hidden></div>' +
@@ -1740,7 +1767,7 @@
       });
       lines.push("");
     });
-    lines.push("Compiled from Duty Desk daily records so the Sunday book is not written from memory.");
+    lines.push("Compiled from StaffDesk daily records so the Sunday book is not written from memory.");
     lines.push(SCHOOL.motto);
     return lines.join("\n");
   }
@@ -1767,7 +1794,7 @@
     return '<div class="lg-shell"><div class="lg-wrap">' +
       '<header class="lg-hero">' +
         '<img class="lg-badge" src="badge.jpg" alt="Plus Two High School badge">' +
-        '<div class="lg-hero-text"><h1>Duty Desk</h1>' +
+        '<div class="lg-hero-text"><h1>StaffDesk</h1>' +
         '<p class="lg-school">' + SCHOOL.fullName + "</p>" +
         '<p class="lg-motto">Combine Efforts</p></div>' +
       "</header>" +
@@ -2065,11 +2092,15 @@
     if (window._extraMissing) {
       return emptyStateHtml("Extra lessons are not ready", "The school server still needs the extra-lesson update.");
     }
-    return extraFormHtml() + extraRegisterHtml();
+    return '<div class="print-only" style="text-align:center;margin-bottom:12px"><img src="badge.jpg" width="72" alt=""><h2 style="margin:6px 0 0">' + escapeHtml(SCHOOL.fullName) + "</h2><div>STAFFDESK EXTRA LESSONS · " + escapeHtml(activeTerm().label.toUpperCase()) + "</div><div>" + escapeHtml(SCHOOL.motto) + "</div></div>" + extraFormHtml() + extraRegisterHtml();
   }
   function extraCsv() {
     const rows = window._extraLessons || [];
-    const lines = ["Date,Class,Period,Time taught,Teacher,Subject,Notes"];
+    const lines = [
+      '"' + SCHOOL.fullName.replace(/"/g, '""') + '"',
+      '"StaffDesk extra lessons · ' + String(activeTerm().label || "").replace(/"/g, '""') + '"',
+      "Date,Class,Period,Time taught,Teacher,Subject,Notes"
+    ];
     rows.forEach((r) => {
       lines.push([r.lesson_date, r.class_name, r.period, r.time_taught, r.teacher_name, r.subject || "", r.notes || ""].map((v) => '"' + String(v).replace(/"/g, '""') + '"').join(","));
     });
@@ -2091,7 +2122,7 @@
           '<p class="hint" id="avatar-note">Optional. Photos are cropped on this phone and kept private to staff.</p>'
         : '<p class="hint">Profile photos will appear here after the school server is updated.</p>') +
       '<button type="button" class="profile-row lesson-toggle" id="lesson-remind-toggle" aria-pressed="' + remindOn + '"><span>Next-lesson reminders</span><span class="switch ' + (remindOn ? "on" : "off") + '"><span class="knob"></span></span></button>' +
-      '<p class="hint">On by default. Duty Desk reminds you 10 minutes before a timetabled lesson.</p>' +
+      '<p class="hint">On by default. StaffDesk reminds you 10 minutes before a timetabled lesson.</p>' +
       '<button type="button" class="profile-row" id="profile-password">Change password</button>' +
       '<p class="error" id="avatar-error" role="alert"></p></section>';
   }
@@ -2169,7 +2200,7 @@
       (termOn ? '<div class="term-sheet" id="term-sheet">' + termPicker() + "</div>" : "") +
       (menuOn ? '<div class="menu-scrim" id="menu-scrim"></div><aside class="side-menu open" id="side-menu">' +
         '<button type="button" class="menu-close" id="menu-close" aria-label="Close menu">&#10005;</button>' +
-        '<div class="menu-id"><img src="badge.jpg" alt="School badge" class="menu-badge"><h2>Duty Desk</h2><p>' + SCHOOL.fullName + "</p></div>" +
+        '<div class="menu-id"><img src="badge.jpg" alt="School badge" class="menu-badge"><h2>StaffDesk</h2><p>' + SCHOOL.fullName + "</p></div>" +
         '<div class="menu-who"><span class="menu-avatar">' + avatarInner(user.name, user.username) + '</span><div><strong>' + escapeHtml(user.name) + '</strong><span class="menu-role">' + roleLabel(user) + "</span></div></div>" +
         '<nav class="menu-links">' +
         '<a href="#/timetable">' + ICON.calendar + '<span>Timetable</span>' + ICON.chev + "</a>" +
@@ -2442,7 +2473,7 @@
       "<tr><td>" + escapeHtml(s.name) + "</td><td>" + escapeHtml(s.username) + '</td><td><input class="tt-code-inp" data-id="' + escapeHtml(s.id) + '" maxlength="8" value="' + escapeHtml(s.teacherCode || "") + '" placeholder="code"></td><td><select class="role-sel" data-id="' + escapeHtml(s.id) + '"><option value="teacher"' + (s.role === "teacher" ? " selected" : "") + '>teacher</option><option value="admin"' + (s.role === "admin" ? " selected" : "") + '>admin</option><option value="superadmin"' + (s.role === "superadmin" ? " selected" : "") + ">superadmin</option></select></td><td>" +
       (s.id !== user.id ? '<button class="btn small danger rm-staff" data-id="' + escapeHtml(s.id) + '">Remove</button>' : '<span class="chip head">you</span>') + "</td></tr>"
     ).join("");
-    return '<div id="sec-staff"><div class="section-head"><div><h2 class="serif" style="margin:0">Full command of DutyDesk</h2><p class="muted">Manage the staff list and roles, export the official rota, or restore the stamped Term III 2026 sheet. Passwords are kept in Supabase only.</p></div></div>' +
+    return '<div id="sec-staff"><div class="section-head"><div><h2 class="serif" style="margin:0">Full command of StaffDesk</h2><p class="muted">Manage the staff list and roles, export the official rota, or restore the stamped Term III 2026 sheet. Passwords are kept in Supabase only.</p></div></div>' +
       '<div class="grid two"><form class="card" id="staff-form"><h3>Add staff to the list</h3><label class="field"><span>Full name</span><input name="name" required></label><label class="field"><span>Username (optional)</span><input name="username" placeholder="auto from name"></label><label class="field"><span>First password</span><input name="password" type="password" minlength="10" required placeholder="At least 10 characters"></label><label class="field"><span>Role</span><select name="role"><option value="teacher">Teacher</option><option value="admin">Admin / duty office</option><option value="superadmin">Super Admin</option></select></label><button class="btn" type="submit">Add staff and sign-in</button><p class="hint">This creates their login and staff profile together. Give them the password privately. Use at least 10 characters, and do not use the username or a common password.</p><p class="ok" id="staff-note"></p><p class="error" id="staff-error" role="alert"></p></form>' +
       '<div class="card" id="sec-data"><h3>Dataset</h3><p class="muted">Passwords are kept only in Supabase and never shown here. Export JSON after you publish a new term so other devices can import it.</p><div class="btn-row"><button class="btn" id="export-json">Download JSON</button><label class="btn ghost">Import JSON<input type="file" id="import-json" accept="application/json" hidden></label><button class="btn danger" id="restore">Restore official rota</button></div></div></div>' +
       '<div class="table-wrap" style="margin-top:16px"><table><thead><tr><th>Name</th><th>Username</th><th>Teacher code</th><th>Role</th><th></th></tr></thead><tbody>' + rows + "</tbody></table></div></div>";
@@ -2757,7 +2788,8 @@
             const signed = await sb.storage.from(ATTACH_BUCKET).createSignedUrl(path, 3600);
             if (signed && signed.data && signed.data.signedUrl) window._signedUrls[path] = signed.data.signedUrl;
           }
-          if (window._signedUrls[path]) img.src = window._signedUrls[path];
+          const signedSrc = safeMediaUrl(window._signedUrls[path]);
+          if (signedSrc) img.src = signedSrc;
         }
       }
       function placeChatLayer(layer, anchor) {
@@ -3227,14 +3259,14 @@
           const signed = await sb.storage.from(ATTACH_BUCKET).createSignedUrl(path, 3600);
           if (signed && signed.data) window._signedUrls[path] = signed.data.signedUrl;
         }
-        const url = window._signedUrls[path];
+        const url = safeMediaUrl(window._signedUrls[path]);
         if (!url) return;
         if (image) {
           const box = document.getElementById("attach-view");
           const img = document.getElementById("attach-full");
           if (box && img) { img.src = url; box.hidden = false; }
         } else {
-          window.open(url, "_blank", "noopener");
+          window.open(url, "_blank", "noopener,noreferrer");
         }
       }
       function compressImage(file) {
@@ -3771,9 +3803,9 @@
     const printBtn = document.getElementById("print-btn");
     if (printBtn) printBtn.onclick = () => window.print();
     const syncMine = document.getElementById("sync-mine");
-    if (syncMine) syncMine.onclick = () => download("DutyDesk-" + user.username + ".ics", buildIcs(user), "text/calendar;charset=utf-8");
+    if (syncMine) syncMine.onclick = () => download("StaffDesk-" + user.username + ".ics", buildIcs(user), "text/calendar;charset=utf-8");
     const syncAll = document.getElementById("sync-all");
-    if (syncAll) syncAll.onclick = () => download("DutyDesk-planner-" + activeTerm().id + ".ics", buildIcs(user), "text/calendar;charset=utf-8");
+    if (syncAll) syncAll.onclick = () => download("StaffDesk-planner-" + activeTerm().id + ".ics", buildIcs(user), "text/calendar;charset=utf-8");
     const planForm = document.getElementById("plan-form");
     if (planForm) planForm.addEventListener("submit", (e) => {
       e.preventDefault();
@@ -3967,7 +3999,14 @@
       if (file.size > 2 * 1024 * 1024) { alert("That file is larger than 2 MB."); return; }
       const reader = new FileReader();
       reader.onload = () => {
-        try { state = saveState(migrate(JSON.parse(reader.result))); syncTermMirror(); persist(); } catch (err) { alert("Could not read that file."); }
+        try {
+          const parsed = JSON.parse(reader.result);
+          if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("bad");
+          if (Object.prototype.hasOwnProperty.call(parsed, "__proto__") || Object.prototype.hasOwnProperty.call(parsed, "constructor") || Object.prototype.hasOwnProperty.call(parsed, "prototype")) throw new Error("bad");
+          state = saveState(migrate(parsed));
+          syncTermMirror();
+          persist();
+        } catch (err) { alert("Could not read that file."); }
       };
       reader.readAsText(file);
     };
@@ -4009,7 +4048,7 @@
       (withEye ? '<button type="button" class="lg-eye" id="pw-eye" aria-label="Show passwords"><span class="lg-eye-icon">' + eyeOff + '</span><span class="lg-eye-label">Show</span></button>' : "") +
       "</div></div>";
     return '<div class="lg-shell"><div class="lg-wrap">' +
-      '<header class="lg-hero pw-hero"><img class="lg-badge" src="badge.jpg" alt="Plus Two High School badge"><div class="lg-hero-text"><h1>Duty Desk</h1><p class="lg-motto">Combine Efforts</p></div></header>' +
+      '<header class="lg-hero pw-hero"><img class="lg-badge" src="badge.jpg" alt="Plus Two High School badge"><div class="lg-hero-text"><h1>StaffDesk</h1><p class="lg-motto">Combine Efforts</p></div></header>' +
       '<div class="lg-frame"><span class="lg-glow" aria-hidden="true"><i></i></span><form class="lg-card" id="pw-form" novalidate>' +
         '<h2 class="lg-title">' + lock(34) + "<span>" + (forced ? "Set your own password" : "Change password") + "</span></h2>" +
         '<p class="lg-intro">' + (forced
@@ -4268,7 +4307,7 @@
     if (byPeriod.night) tl += lessonRow("night", byPeriod.night);
     if (byPeriod.winter) tl += lessonRow("winter", byPeriod.winter);
     tl += "</div>";
-    if (!code) tl = '<p class="hint tt-code-hint" id="tt-code-hint" style="margin:0 16px 12px">Link your teacher code so Duty Desk can show your lessons and remind you 10 minutes before each one.</p>' + tl;
+    if (!code) tl = '<p class="hint tt-code-hint" id="tt-code-hint" style="margin:0 16px 12px">Link your teacher code so StaffDesk can show your lessons and remind you 10 minutes before each one.</p>' + tl;
     return prompt + missing + days + sum + (window._ttMissing ? "" : tl);
   }
   function schoolHtml() {
@@ -4504,7 +4543,7 @@
       render();
     });
     const csv = document.getElementById("extra-csv");
-    if (csv) csv.onclick = () => download("extra-lessons.csv", extraCsv(), "text/csv;charset=utf-8");
+    if (csv) csv.onclick = () => download("StaffDesk-extra-lessons.csv", extraCsv(), "text/csv;charset=utf-8");
     const printBtn = document.getElementById("extra-print");
     if (printBtn) printBtn.onclick = () => window.print();
   }
@@ -4518,7 +4557,7 @@
         window._lessonWatchKey = key;
         if (hit && window._lessonLocalKey !== key) {
           window._lessonLocalKey = key;
-          showLocalNotice("Duty Desk · Next lesson", TT.subjectName(hit.subject) + " · " + hit.classCode + " · " + hit.label + " · " + hit.start).catch(function () {});
+          showLocalNotice("StaffDesk · Next lesson", TT.subjectName(hit.subject) + " · " + hit.classCode + " · " + hit.label + " · " + hit.start).catch(function () {});
         }
         render();
       }
@@ -4876,6 +4915,7 @@
       if (data.type !== "p2-open" || !data.url) return;
       try {
         const next = new URL(data.url, location.origin);
+        if (next.origin !== location.origin) return;
         if (next.hash) location.hash = next.hash;
       } catch (e) {}
     });

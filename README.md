@@ -1,4 +1,4 @@
-# Duty Desk · Plus Two High School, Bushenyi
+# StaffDesk · Plus Two High School, Bushenyi
 
 Staff duty rota, term planner, team chat and message alerts. Motto: Combine Efforts.
 
